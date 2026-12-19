@@ -1,0 +1,1 @@
+input.go:3:16: //lean:ensures: undefined: y

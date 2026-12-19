@@ -1,0 +1,7 @@
+input.go:13:16: //lean:ensures: a contract that reads the package-level variable count needs a function that reads or writes the variables that change (this function runs in GoM, with no state)
+input.go:13:16: //lean:ensures: == needs two values of the same kind
+input.go:13:16: //lean:ensures needs a condition
+input.go:23:19: //lean:invariant: a contract that reads the package-level variable count needs a function that reads or writes the variables that change (this function runs in GoM, with no state)
+input.go:23:19: //lean:invariant: >= needs integers or strings
+input.go:23:19: //lean:invariant needs a condition
+input.go:24:2: a for loop needs a //lean:decreases comment, so that the proof shows that it terminates

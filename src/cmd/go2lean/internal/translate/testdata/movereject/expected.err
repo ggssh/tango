@@ -1,0 +1,36 @@
+input.go:21:7: unsupported: a copy of a slice or map shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:29:7: unsupported: a copy of a slice or map shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:37:8: unsupported: a copy of a slice or map shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:44:7: unsupported: a copy of a slice or map shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:54:17: unsupported: a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:66:14: unsupported: a copy of a slice or map shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:82:2: unsupported: a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:88:30: unsupported: a slice in a struct or a slice shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:89:2: unsupported: a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:96:7: unsupported: append other than a = append(a, …)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:97:7: unsupported: a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:105:7: unsupported: a write through a copy of a slice or a map: in Go the place that it was copied from sees the write, and the model writes only the copy (use one name)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:106:12: unsupported: a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:115:2: unsupported: a write through a copy of a slice or a map: in Go the place that it was copied from sees the write, and the model writes only the copy (use one name)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:121:6: unsupported: a slice expression in a function that writes a slice (the copy and the slice share memory)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:129:8: unsupported: a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:134:7: unsupported: a copy of a slice or map shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:137:9: unsupported: return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

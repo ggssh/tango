@@ -1,0 +1,228 @@
+/-
+Proofs of the contracts in Textmore.
+
+go2lean made this file. `go2lean gen` adds a proof for each new
+function; it does not change the proofs that are here.
+-/
+import examples.textmore.textmore_gen
+
+open Go2Lean Std.WP
+
+namespace examples.textmore
+
+theorem SplitN.correct : SplitN.spec := by
+  intro s sep n
+  go_verify [SplitN]
+go_spec SplitN.correct
+
+theorem Replace.correct : Replace.spec := by
+  intro s old new n
+  go_verify [Replace]
+go_spec Replace.correct
+
+theorem ReplaceAll.correct : ReplaceAll.spec := by
+  intro s old new
+  go_verify [ReplaceAll]
+go_spec ReplaceAll.correct
+
+theorem Count.correct : Count.spec := by
+  intro s sub
+  go_verify [Count]
+go_spec Count.correct
+
+theorem LastIndex.correct : LastIndex.spec := by
+  intro s sub
+  go_verify [LastIndex]
+go_spec LastIndex.correct
+
+theorem IndexByte.correct : IndexByte.spec := by
+  intro s c
+  go_verify [IndexByte]
+go_spec IndexByte.correct
+
+theorem Repeat.correct : Repeat.spec := by
+  intro s n
+  go_verify [Repeat]
+go_spec Repeat.correct
+
+theorem RepeatSigned.correct : RepeatSigned.spec := by
+  intro s n
+  have := Int8.toInt_lt n
+  go_verify [RepeatSigned]
+go_spec RepeatSigned.correct
+
+theorem Fields.correct : Fields.spec := by
+  intro s
+  go_verify [Fields]
+go_spec Fields.correct
+
+theorem ToUpper.correct : ToUpper.spec := by
+  intro s
+  vcgen [ToUpper]
+  all_goals first
+    | (rename_i r h; exact h.1)
+    | (rename_i r h hs; subst hs; rw [h.1]; decide)
+go_spec ToUpper.correct
+
+theorem EqualFold.correct : EqualFold.spec := by
+  intro s t
+  go_verify [EqualFold]
+go_spec EqualFold.correct
+
+theorem Trim.correct : Trim.spec := by
+  intro s cutset
+  go_verify [Trim]
+go_spec Trim.correct
+
+theorem TrimLeft.correct : TrimLeft.spec := by
+  intro s cutset
+  go_verify [TrimLeft]
+go_spec TrimLeft.correct
+
+theorem TrimRight.correct : TrimRight.spec := by
+  intro s cutset
+  go_verify [TrimRight]
+go_spec TrimRight.correct
+
+theorem TrimSlashes.correct : TrimSlashes.spec := by
+  intro s
+  vcgen [TrimSlashes]
+  all_goals rename_i r h
+  · simp [h.2.2.2 (by decide) (by decide)]
+  · have := h.2.1
+    simp only [Go2Lean.natCast_eq_cast] at *
+    omega
+go_spec TrimSlashes.correct
+
+theorem FormatInt.correct : FormatInt.spec := by
+  intro i base
+  go_verify [FormatInt]
+go_spec FormatInt.correct
+
+theorem FormatIntAnyBase.correct : FormatIntAnyBase.spec := by
+  intro i base
+  vcgen [FormatIntAnyBase, Std.strconvFormatInt]
+go_spec FormatIntAnyBase.correct
+
+theorem FormatUint.correct : FormatUint.spec := by
+  intro u
+  go_verify [FormatUint]
+go_spec FormatUint.correct
+
+theorem HexRoundTrip.correct : HexRoundTrip.spec := by
+  intro i
+  go_verify [HexRoundTrip]
+go_spec HexRoundTrip.correct
+
+theorem BinRoundTrip.correct : BinRoundTrip.spec := by
+  intro u
+  go_verify [BinRoundTrip]
+go_spec BinRoundTrip.correct
+
+theorem ParseBool.correct : ParseBool.spec := by
+  intro s
+  vcgen [ParseBool]
+  rename_i v e h
+  obtain ⟨-, h2, h3⟩ := h
+  simp only at h2 h3
+  refine ⟨fun hs => ?_, fun hs => ?_, fun hs => ?_⟩ <;> subst hs <;>
+    simp [Strconv.trueStrs, Strconv.falseStrs] at h2 h3 <;> simp_all
+go_spec ParseBool.correct
+
+theorem FormatBool.correct : FormatBool.spec := by
+  intro b
+  go_verify [FormatBool]
+go_spec FormatBool.correct
+
+theorem BoolRoundTrip.correct : BoolRoundTrip.spec := by
+  intro b
+  go_verify [BoolRoundTrip]
+go_spec BoolRoundTrip.correct
+
+theorem Quote.correct : Quote.spec := by
+  intro s
+  go_verify [Quote]
+go_spec Quote.correct
+
+theorem ParseUintAny.correct : ParseUintAny.spec := by
+  intro s
+  vcgen [ParseUintAny]
+  rename_i v e h
+  intro ⟨hp, hc⟩
+  have h0 : s.data.toList.head? ≠ some 48 := by
+    intro h0
+    apply hp
+    rw [Strings.hasPrefix_iff]
+    cases hs : s.data.toList with
+    | nil => simp [hs] at h0
+    | cons c t =>
+      simp only [hs, List.head?_cons, Option.some.injEq] at h0
+      exact ⟨t, by simp [h0]⟩
+  have hu : 95 ∉ s.data.toList := by
+    intro hm
+    apply hc
+    rw [Strings.contains_iff]
+    obtain ⟨a, b, hab⟩ := List.append_of_mem hm
+    exact ⟨a, b, by simp [hab]⟩
+  have := Strconv.parseUint_base0_eq s 32 h0 hu
+  have hd := (Strconv.parseUint_decimal s 32 (by decide)).1
+  rw [← this, ← h] at hd
+  simp only at hd
+  rw [hd]
+  have h32 : ((2 ^ (32 : Int64).toInt.toNat : Nat) : Int) = 4294967296 := by decide
+  rw [h32]
+  omega
+go_spec ParseUintAny.correct
+
+theorem ParseIntAny.correct : ParseIntAny.spec := by
+  intro s
+  vcgen [ParseIntAny]
+  rename_i v e h
+  have := Strconv.parseIntWith_range "ParseInt" s 0 16 32768 (by decide) (by decide)
+  simp only [Strconv.parseInt] at h
+  rw [← h] at this
+  simp only at this
+  omega
+go_spec ParseIntAny.correct
+
+theorem ParseIntBase.correct : ParseIntBase.spec := by
+  intro s base
+  vcgen [ParseIntBase]
+  rename_i v e h
+  intro hb
+  have := Strconv.parseInt_base_err s base 64 (by omega)
+  rw [← h] at this
+  exact this
+go_spec ParseIntBase.correct
+
+theorem Runes.correct : Runes.spec := by
+  intro s
+  go_verify [Runes]
+go_spec Runes.correct
+
+theorem FromRunes.correct : FromRunes.spec := by
+  intro rs
+  go_verify [FromRunes]
+go_spec FromRunes.correct
+
+theorem FromRune.correct : FromRune.spec := by
+  intro r
+  go_verify [FromRune]
+go_spec FromRune.correct
+
+theorem RunesRoundTrip.correct : RunesRoundTrip.spec := by
+  intro s
+  go_verify [RunesRoundTrip]
+go_spec RunesRoundTrip.correct
+
+theorem Slug.correct : Slug.spec := by
+  intro s
+  go_verify [Slug]
+go_spec Slug.correct
+
+theorem ToValidUTF8.correct : ToValidUTF8.spec := by
+  intro s repl
+  go_verify [ToValidUTF8]
+go_spec ToValidUTF8.correct
+
+end examples.textmore

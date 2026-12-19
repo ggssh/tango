@@ -1,0 +1,34 @@
+input.go:11:44: unsupported: a function literal that changes the variable n of the code around it: Go shares the variable, and the model gives the literal a copy (return the new value, or write the loop in the function)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:18:37: unsupported: the variable t is used by a function literal, and the code changes it after the literal is made (line 19): Go gives the new value to the literal, and the model gives the old value
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:29:38: unsupported: the variable t is used by a function literal, and the code changes it after the literal is made (line 33): Go gives the new value to the literal, and the model gives the old value
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:40:23: unsupported: a function literal that changes its parameter s (a slice, map or pointer): the caller would see the change, and the model gives the function a copy
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:46:29: unsupported: return of a slice or map parameter shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:46:29: unsupported: a function literal that returns a slice, map or pointer that it did not make: the result shares memory with it
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:57:14: unsupported: the variable fact is used by a function literal, and the code changes it after the literal is made (line 53): Go gives the new value to the literal, and the model gives the old value
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:66:47: unsupported: the less function of sort.Slice must read the slice only as p[i] and p[j], and use i and j for nothing else: the sort changes the slice while it calls less, and the model gives the function the two elements
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:71:49: unsupported: the less function of sort.Slice must read the slice only as p[i] and p[j], and use i and j for nothing else: the sort changes the slice while it calls less, and the model gives the function the two elements
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:76:39: unsupported: the variable p is used by a function literal, and the code changes it after the literal is made (line 77): Go gives the new value to the literal, and the model gives the old value
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:77:16: unsupported: sort.Slice with a less function that is not a function literal: the model needs to see that the function reads the slice only as a[i] and a[j]
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:82:6: unsupported: slices.Insert, slices.Delete or slices.DeleteFunc on a slice parameter: the call writes the caller's slice
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:89:1: unsupported: a function value in a slice (function values are permitted only as parameters, results, local variables and fields of structs)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:89:47: unsupported: this call of a function value (go2lean translates a call of a variable, of a function literal and of the result of a call)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:91:1: unsupported: a function value in a map (function values are permitted only as parameters, results, local variables and fields of structs)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:91:53: unsupported: this call of a function value (go2lean translates a call of a variable, of a function literal and of the result of a call)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:97:7: unsupported: the function Zero as a value: it writes its slice or pointer parameter, and a function value cannot write its arguments in the model
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

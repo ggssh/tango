@@ -1,0 +1,24 @@
+name = "verify"
+defaultTargets = ["Verify"]
+
+[leanOptions]
+autoImplicit = false
+# Std.WP, vcgen and the loop invariant syntax are experimental in Lean 4.36.
+experimental.vcgen = true
+experimental.intrinsic = true
+
+[[require]]
+name = "go2lean"
+path = ".tangoverify/lean"
+
+# The Lean files of each package are next to its Go files:
+# <dir>/<pkg>_gen.lean (made by go2lean gen) and <dir>/<pkg>_proofs.lean.
+[[lean_lib]]
+name = "Verify"
+srcDir = "."
+# go2lean gen adds the Lean modules of each package that it translates. (They
+# are roots, not globs: Lake 4.36 cannot read a glob with a name in «».)
+roots = [
+  "mathx.mathx_gen",
+  "mathx.mathx_proofs",
+]

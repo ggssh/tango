@@ -1,0 +1,276 @@
+// Package textmore calls the strings and strconv functions of issue #41 that
+// go2lean has models of (lean/Go2Lean/StringsMore.lean), and the conversions
+// between strings and runes. The differential test runs these functions in
+// Go and in Lean, so it compares each model with Go.
+package textmore
+
+import (
+	"strconv"
+	"strings"
+)
+
+// SplitN is strings.SplitN.
+//
+//lean:requires len(s) < 1000000000000
+//lean:ensures n == 0 ==> len(result) == 0
+//lean:ensures n > 0 && len(sep) > 0 ==> 1 <= len(result) && len(result) <= n
+func SplitN(s, sep string, n int) []string {
+	return strings.SplitN(s, sep, n)
+}
+
+// Replace is strings.Replace.
+//
+//lean:requires len(s) < 1000000 && len(new) < 1000000
+//lean:ensures n == 0 ==> result == s
+//lean:ensures old == new ==> result == s
+func Replace(s, old, new string, n int) string {
+	return strings.Replace(s, old, new, n)
+}
+
+// ReplaceAll is strings.ReplaceAll.
+//
+//lean:requires len(s) < 1000000 && len(new) < 1000000
+//lean:ensures result == strings.ReplaceAll(s, old, new)
+//lean:ensures old == new ==> result == s
+func ReplaceAll(s, old, new string) string {
+	return strings.ReplaceAll(s, old, new)
+}
+
+// Count is strings.Count.
+//
+//lean:requires len(s) < 1000000000000
+//lean:ensures 0 <= result && result <= len(s)+1
+//lean:ensures len(sub) > 0 ==> result <= len(s)
+func Count(s, sub string) int {
+	return strings.Count(s, sub)
+}
+
+// LastIndex is strings.LastIndex.
+//
+//lean:ensures result >= -1
+//lean:ensures result >= 0 ==> result+len(sub) <= len(s)
+func LastIndex(s, sub string) int {
+	return strings.LastIndex(s, sub)
+}
+
+// IndexByte is strings.IndexByte.
+//
+//lean:ensures result >= -1
+//lean:ensures result >= 0 ==> result < len(s) && s[result] == c
+func IndexByte(s string, c byte) int {
+	return strings.IndexByte(s, c)
+}
+
+// Repeat is strings.Repeat with a small count.
+//
+//lean:requires len(s) < 1000000
+//lean:ensures len(result) == len(s)*int(n)
+func Repeat(s string, n uint8) string {
+	return strings.Repeat(s, int(n))
+}
+
+// RepeatSigned is strings.Repeat with a count that can be negative: Go
+// panics then, and so does the model.
+//
+//lean:requires n >= 0 && len(s) < 1000000
+//lean:ensures len(result) == len(s)*int(n)
+func RepeatSigned(s string, n int8) string {
+	return strings.Repeat(s, int(n))
+}
+
+// Fields is strings.Fields.
+//
+//lean:ensures len(result) <= len(s)
+//lean:ensures forall i int :: 0 <= i && i < len(result) ==> len(result[i]) > 0
+func Fields(s string) []string {
+	return strings.Fields(s)
+}
+
+// ToUpper is strings.ToUpper.
+//
+//lean:ensures s == "" ==> result == ""
+//lean:ensures s == "https" ==> result == "HTTPS"
+//lean:ensures result == strings.ToUpper(s)
+func ToUpper(s string) string {
+	return strings.ToUpper(s)
+}
+
+// EqualFold is strings.EqualFold.
+//
+//lean:ensures result == strings.EqualFold(t, s)
+//lean:ensures s == t ==> result
+//lean:ensures s == "HTTPS" && t == "https" ==> result
+func EqualFold(s, t string) bool {
+	return strings.EqualFold(s, t)
+}
+
+// Trim is strings.Trim.
+//
+//lean:ensures len(result) <= len(s)
+//lean:ensures cutset == "" ==> result == s
+func Trim(s, cutset string) string {
+	return strings.Trim(s, cutset)
+}
+
+// TrimLeft is strings.TrimLeft.
+//
+//lean:ensures len(result) <= len(s)
+//lean:ensures cutset == "" ==> result == s
+func TrimLeft(s, cutset string) string {
+	return strings.TrimLeft(s, cutset)
+}
+
+// TrimRight is strings.TrimRight.
+//
+//lean:ensures len(result) <= len(s)
+//lean:ensures cutset == "" ==> result == s
+func TrimRight(s, cutset string) string {
+	return strings.TrimRight(s, cutset)
+}
+
+// TrimSlashes removes the slashes at the start of a path.
+//
+//lean:ensures !strings.HasPrefix(result, "/")
+//lean:ensures len(result) <= len(s)
+func TrimSlashes(s string) string {
+	return strings.TrimLeft(s, "/")
+}
+
+// FormatInt is strconv.FormatInt with a base from 2 to 36.
+//
+//lean:requires base >= 2 && base <= 36
+//lean:ensures len(result) >= 1
+func FormatInt(i int64, base uint8) string {
+	return strconv.FormatInt(i, int(base))
+}
+
+// FormatIntAnyBase is strconv.FormatInt with any base: Go panics for a base
+// that is not from 2 to 36, and so does the model.
+//
+//lean:may_panic
+func FormatIntAnyBase(i int64, base int) string {
+	return strconv.FormatInt(i, base)
+}
+
+// FormatUint is strconv.FormatUint with base 36.
+//
+//lean:ensures len(result) >= 1
+func FormatUint(u uint64) string {
+	return strconv.FormatUint(u, 36)
+}
+
+// HexRoundTrip is strconv.ParseInt of strconv.FormatInt in base 16.
+//
+//lean:ensures result0 == i && result1 == nil
+func HexRoundTrip(i int64) (int64, error) {
+	return strconv.ParseInt(strconv.FormatInt(i, 16), 16, 64)
+}
+
+// BinRoundTrip is strconv.ParseUint of strconv.FormatUint in base 2.
+//
+//lean:ensures result0 == u && result1 == nil
+func BinRoundTrip(u uint64) (uint64, error) {
+	return strconv.ParseUint(strconv.FormatUint(u, 2), 2, 64)
+}
+
+// ParseBool is strconv.ParseBool.
+//
+//lean:ensures s == "true" ==> result0 && result1 == nil
+//lean:ensures s == "F" ==> !result0 && result1 == nil
+//lean:ensures s == "yes" ==> !result0 && result1 != nil
+func ParseBool(s string) (bool, error) {
+	return strconv.ParseBool(s)
+}
+
+// FormatBool is strconv.FormatBool.
+//
+//lean:ensures b ==> result == "true"
+//lean:ensures !b ==> result == "false"
+func FormatBool(b bool) string {
+	return strconv.FormatBool(b)
+}
+
+// BoolRoundTrip is strconv.ParseBool of strconv.FormatBool.
+//
+//lean:ensures result0 == b && result1 == nil
+func BoolRoundTrip(b bool) (bool, error) {
+	return strconv.ParseBool(strconv.FormatBool(b))
+}
+
+// Quote is strconv.Quote. The model does not know the text.
+//
+//lean:ensures result == strconv.Quote(s)
+func Quote(s string) string {
+	return strconv.Quote(s)
+}
+
+// ParseUintAny is strconv.ParseUint with base 0 and 32 bits: a prefix 0x, 0o, 0b or 0
+// sets the base, and '_' can be between digits.
+//
+//lean:ensures !strings.HasPrefix(s, "0") && !strings.Contains(s, "_") ==> ((result1 == nil) == (0 <= decimal(s) && decimal(s) <= 4294967295))
+func ParseUintAny(s string) (uint64, error) {
+	return strconv.ParseUint(s, 0, 32)
+}
+
+// ParseIntAny is strconv.ParseInt with base 0 and 16 bits.
+//
+//lean:ensures -32768 <= result0 && result0 <= 32767
+func ParseIntAny(s string) (int64, error) {
+	return strconv.ParseInt(s, 0, 16)
+}
+
+// ParseIntBase is strconv.ParseInt with a base that is not a constant. Go
+// gives an error for a base that is not 0 or from 2 to 36, and so does the
+// model.
+//
+//lean:ensures base == 1 ==> result1 != nil
+func ParseIntBase(s string, base int) (int64, error) {
+	return strconv.ParseInt(s, base, 64)
+}
+
+// Runes is []rune(s).
+//
+//lean:ensures len(result) <= len(s)
+func Runes(s string) []rune {
+	return []rune(s)
+}
+
+// FromRunes is string(rs).
+//
+//lean:requires len(rs) < 1000000000000
+//lean:ensures len(result) <= 4*len(rs)
+func FromRunes(rs []rune) string {
+	return string(rs)
+}
+
+// FromRune is string(r).
+//
+//lean:ensures 1 <= len(result) && len(result) <= 4
+func FromRune(r rune) string {
+	return string(r)
+}
+
+// RunesRoundTrip is string([]rune(s)): each byte that is not valid UTF-8
+// becomes U+FFFD.
+//
+//lean:requires len(s) < 1000000000000
+//lean:ensures len(result) <= 4*len(s)
+func RunesRoundTrip(s string) string {
+	return string([]rune(s))
+}
+
+// Slug is a string in lower case, without white space at the ends, and with
+// "-" in place of each space.
+//
+//lean:requires len(s) < 1000000
+func Slug(s string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), " ", "-")
+}
+
+// ToValidUTF8 is strings.ToValidUTF8.
+//
+//lean:requires len(s) < 1000000000000
+//lean:ensures len(repl) == 0 ==> len(result) <= len(s)
+func ToValidUTF8(s, repl string) string {
+	return strings.ToValidUTF8(s, repl)
+}

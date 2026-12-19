@@ -1,0 +1,51 @@
+input.go:8:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:11:11: unsupported: an assertion or a case of type *Pair on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:12:9: unsupported: the name ok
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:16:11: unsupported: an assertion or a case of type []int on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:17:9: unsupported: the name ok
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:22:14: unsupported: the value of an assertion to fmt.Stringer (the model has a type only for the interfaces of the package; use _, ok := x.(I), or a case of a type switch whose value is not used)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:22:32: unsupported: the name ok
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:23:10: fmt.Stringer.String has no model in go2lean dev
+    Until it has one, wrap the call in a function with //lean:trusted and a contract that states what it returns.
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still missing, search for its issue: https://github.com/kitproj/go2lean/issues?q=fmt.Stringer.String, or open one: https://github.com/kitproj/go2lean/issues/new?title=Model+for+fmt.Stringer.String
+input.go:30:11: unsupported: an assertion or a case of type interface{Unwrap() error} on an any: an error in the any can implement it, and the model does not know the dynamic type of an error
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:31:9: unsupported: the name ok
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:42:11: unsupported: an assertion or a case of type Shape on an any: the type Cm implements it, and the interface has a case only for each struct type
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:43:9: unsupported: the name ok
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:46:35: unsupported: return of a pointer that is not new shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:46:35: unsupported: a value of type *Pair as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:48:37: unsupported: return of a slice or map parameter shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:48:37: unsupported: a value of type []int as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:50:44: unsupported: return of a slice or map parameter shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:50:44: unsupported: a value of type map[string]int as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:54:2: unsupported: an assertion or a case of type []int on an any (go2lean has basic types, errors, structs of the package, named types of the package that are not functions and have no Error method, and interfaces)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:64:2: unsupported: the value of an assertion to fmt.Stringer (the model has a type only for the interfaces of the package; use _, ok := x.(I), or a case of a type switch whose value is not used)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:70:36: unsupported: comparison of two interface values
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:72:38: unsupported: comparison of two interface values
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:75:11: unsupported: an assertion or a case of type interface{Timeout() bool} on an error (go2lean has the error types of the package, and pointers to them)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:76:9: unsupported: the name ok
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:85:35: unsupported: a value of type Code as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

@@ -1,0 +1,34 @@
+input.go:55:12: unsupported: the address of a variable (two names for one value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:63:7: unsupported: a method with a pointer receiver on a value (it takes the address of the value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:71:7: unsupported: a method with a pointer receiver on a value (it takes the address of the value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:72:2: unsupported: a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:78:7: unsupported: a function value that a call gives and that holds the memory of an argument: in Go the function reads the memory when it is called, and the model reads it when the function value is made
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:86:12: unsupported: the address of a variable (two names for one value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:93:13: unsupported: the address of a package-level variable that a function changes (&v)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
+input.go:93:13: unsupported: the address of a variable (two names for one value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:93:14: unsupported: a slice or a map of a package-level variable that a function changes, used other than by an index, len, delete, a range, a comparison with nil or an append to itself (a copy would share its memory)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
+input.go:99:7: unsupported: a pointer to a place that a result of the function can hold: in Go the result is a second name for the place, and the model gives a copy
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:106:7: unsupported: a copy of a pointer in a function that writes through a pointer
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:115:9: unsupported: the address of a variable (two names for one value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:120:2: unsupported: defer of this call
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:121:9: unsupported: return of a pointer that is not new shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:126:9: unsupported: the address of a package-level variable that a function changes (&v)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134
+input.go:126:9: unsupported: the address of a variable (two names for one value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:126:10: unsupported: a slice or a map of a package-level variable that a function changes, used other than by an index, len, delete, a range, a comparison with nil or an append to itself (a copy would share its memory)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134

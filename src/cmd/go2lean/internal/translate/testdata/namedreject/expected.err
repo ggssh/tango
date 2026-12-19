@@ -1,0 +1,24 @@
+input.go:3:6: unsupported: type declarations other than structs and the named types of basic types, slices, arrays, maps and functions
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:5:6: unsupported: type declarations other than structs and the named types of basic types, slices, arrays, maps and functions
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:7:6: unsupported: type declarations other than structs and the named types of basic types, slices, arrays, maps and functions
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:9:6: unsupported: a function value in a map (function values are permitted only as parameters, results, local variables and fields of structs)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:9:6: unsupported: a function value in a map (function values are permitted only as parameters, results, local variables and fields of structs)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:14:1: unsupported: a function value in a pointer (function values are permitted only as parameters, results, local variables and fields of structs)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:14:1: unsupported: a function value in a pointer (function values are permitted only as parameters, results, local variables and fields of structs)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:17:31: unsupported: a value of type Op as an any (go2lean has basic types, errors, structs of the package, and named types of the package that are not functions and have no Error method)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:19:1: unsupported: methods on types that are not structs
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:28:6: unsupported: the interface Shape in a struct or in a named type (the sum type of an interface has a case for each struct)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:30:6: unsupported: the interface Shape in a struct or in a named type (the sum type of an interface has a case for each struct)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:37:35: unsupported: a value of the type Cm as the interface Shape (the interface has a case for each struct type, and no case for a named type that is not a struct)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

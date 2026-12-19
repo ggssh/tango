@@ -1,0 +1,1 @@
+input.go:4:2: a for loop needs a //lean:decreases comment, so that the proof shows that it terminates

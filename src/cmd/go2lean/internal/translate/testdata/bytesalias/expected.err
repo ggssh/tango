@@ -1,0 +1,16 @@
+input.go:10:39: unsupported: return of the result of bytes.TrimSpace shares memory with the caller (return a copy)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:14:9: unsupported: return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:19:9: unsupported: return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:25:10: unsupported: return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:32:9: unsupported: return of a slice that shares memory with an argument (a slice expression or a subslice) shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:35:41: unsupported: a slice in a struct or a slice shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:39:8: unsupported: a slice that shares memory with an argument, stored in a struct, a slice or a map
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:44:7: unsupported: a call of bytes.TrimSpace in a function that writes a slice (its result shares memory with its argument)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

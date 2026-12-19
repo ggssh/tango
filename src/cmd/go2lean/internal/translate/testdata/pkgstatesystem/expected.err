@@ -1,0 +1,2 @@
+input.go:9:2: unsupported: a package-level variable that a function changes, in a concurrent program (//lean:system)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/134

@@ -1,0 +1,2 @@
+input.go:12:15: unsupported: an init function that uses a function or a method of the package
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/69

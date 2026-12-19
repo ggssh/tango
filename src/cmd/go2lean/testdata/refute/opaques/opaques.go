@@ -1,0 +1,78 @@
+// Package opaques has functions whose models reach values that the model
+// does not know, for the tests of go2lean refute (issues #144 and #145).
+package opaques
+
+import "time"
+
+// Nanos is the duration of s in nanoseconds. time.ParseDuration is opaque in
+// the model; its compiled code gives 0, and Go gives the duration.
+//
+//lean:ensures result != 0
+func Nanos(s string) int64 {
+	d, _ := time.ParseDuration(s)
+	return int64(d)
+}
+
+// NanosZero is Nanos with the opposite contract: the compiled code of the
+// model meets it, and Go does not.
+//
+//lean:ensures result == 0
+func NanosZero(s string) int64 {
+	d, _ := time.ParseDuration(s)
+	return int64(d)
+}
+
+// F32b converts f to an int32. Out of range, Go gives a value that depends
+// on the machine (MinInt32 on amd64), and the model does not know it.
+//
+//lean:ensures result != -694967296
+func F32b(f float64) int32 {
+	return int32(f)
+}
+
+// Trunc8 converts f to an int8: exact for a value that fits.
+//
+//lean:ensures result != 3
+func Trunc8(f float64) int8 {
+	return int8(f)
+}
+
+// Digit is trusted: the model has no body for it.
+//
+//lean:trusted
+//lean:ensures result >= 0 && result <= 9
+func Digit(s string) int {
+	return int(s[0] - '0')
+}
+
+// Twice is two times Digit. The compiled model of Digit is a placeholder.
+//
+//lean:ensures result != 0
+func Twice(s string) int {
+	return 2 * Digit(s)
+}
+
+// Keys counts the keys of m in the order of a range loop. The model does
+// not know the order (GoMap.order), so its compiled stand-in decides
+// nothing, but the count does not depend on it.
+//
+//lean:ensures result != 1
+func Keys(m map[string]int) int {
+	n := 0
+	for range m {
+		n++
+	}
+	return n
+}
+
+// Short is the length of s, and calls time.ParseDuration only for a long
+// s: for a short one the kernel decides without it.
+//
+//lean:ensures result != 2
+func Short(s string) int {
+	if len(s) > 5 {
+		d, _ := time.ParseDuration(s)
+		return int(d)
+	}
+	return len(s)
+}

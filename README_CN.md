@@ -38,6 +38,9 @@ Tango 按编译器、运行时、诊断以及标准库与 API 四类提供增强
 ### 标准库与 API 扩展
 - **tango/conv**：提供更高效与安全的常用类型转换工具。
 
+### 形式化验证
+- **go verify**：基于仓库内的 go2lean fork 提供源码级契约验证，支持 Lean 4 证明检查、Go/Lean 差分测试、并发状态探索和反例生成。详见 [Tango Verify](doc/tangoverify.md)。
+
 ## 使用 Tango
 ### 从源码构建
 你可以像构建标准 Go 一样，从源码构建 Tango 工具链。

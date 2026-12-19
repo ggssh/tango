@@ -1,0 +1,332 @@
+{
+  "models": [
+    {
+      "name": "os.Getuid",
+      "count": 3,
+      "searchURL": "https://github.com/kitproj/go2lean/issues?q=os.Getuid",
+      "newIssueURL": "https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getuid",
+      "positions": [
+        "greet/greet.go:11:33",
+        "shapes/shapes.go:14:5",
+        "shapes/shapes.go:22:43"
+      ]
+    },
+    {
+      "name": "os.Getpid",
+      "count": 1,
+      "searchURL": "https://github.com/kitproj/go2lean/issues?q=os.Getpid",
+      "newIssueURL": "https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Getpid",
+      "positions": [
+        "shapes/shapes.go:29:16"
+      ]
+    },
+    {
+      "name": "os.Hostname",
+      "count": 1,
+      "searchURL": "https://github.com/kitproj/go2lean/issues?q=os.Hostname",
+      "newIssueURL": "https://github.com/kitproj/go2lean/issues/new?title=Model+for+os.Hostname",
+      "positions": [
+        "greet/greet.go:16:15"
+      ]
+    }
+  ],
+  "otherModules": [
+    {
+      "name": "github.com/acme/lib.Parse",
+      "count": 2,
+      "issue": 78,
+      "issueURL": "https://github.com/kitproj/go2lean/issues/78",
+      "positions": [
+        "acme/acme.go:8:35",
+        "acme/acme.go:8:50"
+      ]
+    },
+    {
+      "name": "github.com/acme/lib.Point",
+      "count": 1,
+      "issue": 78,
+      "issueURL": "https://github.com/kitproj/go2lean/issues/78",
+      "positions": [
+        "acme/acme.go:11:1"
+      ]
+    }
+  ],
+  "unsupported": [
+    {
+      "name": "a copy of a pointer in a function that writes through a pointer",
+      "count": 3,
+      "rules": {
+        "level-2": 2,
+        "list-walk": 1
+      },
+      "positions": [
+        "shared/shared.go:62:11",
+        "shared/shared.go:113:7",
+        "shared/shared.go:115:7"
+      ]
+    },
+    {
+      "name": "channels",
+      "count": 3,
+      "positions": [
+        "shapes/shapes.go:27:2",
+        "shapes/shapes.go:28:2",
+        "shapes/shapes.go:29:9"
+      ]
+    },
+    {
+      "name": "a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)",
+      "count": 2,
+      "rules": {
+        "level-2": 1,
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:173:12",
+        "shared/shared.go:180:12"
+      ]
+    },
+    {
+      "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
+      "count": 2,
+      "rules": {
+        "level-2": 1,
+        "move": 1
+      },
+      "positions": [
+        "shared/shared.go:138:2",
+        "shared/shared.go:146:2"
+      ]
+    },
+    {
+      "name": "a copy of a slice or map shares its memory",
+      "count": 1,
+      "rules": {
+        "unclassified": 1
+      },
+      "positions": [
+        "shared/shared.go:82:7"
+      ]
+    },
+    {
+      "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
+      "count": 1,
+      "rules": {
+        "alias": 1
+      },
+      "positions": [
+        "shared/shared.go:187:7"
+      ]
+    },
+    {
+      "name": "a slice in a struct or a slice shares its memory",
+      "count": 1,
+      "rules": {
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:108:21"
+      ]
+    },
+    {
+      "name": "a write through a copy of a slice or a map: in Go the place that it was copied from sees the write, and the model writes only the copy (use one name)",
+      "count": 1,
+      "rules": {
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:167:2"
+      ]
+    },
+    {
+      "name": "a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)",
+      "count": 1,
+      "rules": {
+        "summary": 1
+      },
+      "positions": [
+        "shared/shared.go:131:2"
+      ]
+    },
+    {
+      "name": "a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)",
+      "count": 1,
+      "rules": {
+        "level-2": 1
+      },
+      "positions": [
+        "shared/shared.go:154:2"
+      ]
+    },
+    {
+      "name": "an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)",
+      "count": 1,
+      "rules": {
+        "not-shared": 1
+      },
+      "positions": [
+        "shared/shared.go:124:2"
+      ]
+    },
+    {
+      "name": "comparison of two pointers (the model has no pointer identity)",
+      "count": 1,
+      "rules": {
+        "level-2": 1
+      },
+      "positions": [
+        "shared/shared.go:69:9"
+      ]
+    },
+    {
+      "name": "make of this type",
+      "count": 1,
+      "positions": [
+        "shapes/shapes.go:27:8"
+      ]
+    }
+  ],
+  "sharedMemory": [
+    {
+      "rule": "alias",
+      "text": "a new name for a known place (design 3.2)",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a slice expression in a function that writes a slice (the copy and the slice share memory)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:187:7"
+      ]
+    },
+    {
+      "rule": "move",
+      "text": "the first name is not used after the copy (design 3.4)",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:146:2"
+      ]
+    },
+    {
+      "rule": "summary",
+      "text": "a fact about the function: a kept parameter or a result that is a place of a parameter (design 3.5)",
+      "count": 4,
+      "reasons": [
+        {
+          "name": "a slice in a struct or a slice shares its memory",
+          "count": 1
+        },
+        {
+          "name": "a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)",
+          "count": 1
+        },
+        {
+          "name": "a write through a copy of a slice or a map: in Go the place that it was copied from sees the write, and the model writes only the copy (use one name)",
+          "count": 1
+        },
+        {
+          "name": "a write through a slice, a map or a pointer in a parameter that is a struct or an array: in Go the caller sees the write, and the model writes a copy (pass a pointer)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:108:21",
+        "shared/shared.go:131:2",
+        "shared/shared.go:167:2",
+        "shared/shared.go:180:12"
+      ]
+    },
+    {
+      "rule": "list-walk",
+      "text": "a pointer that walks a list in a function that writes (design 3.6)",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a copy of a pointer in a function that writes through a pointer",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:62:11"
+      ]
+    },
+    {
+      "rule": "level-2",
+      "text": "two names that live on or that the program chooses at run time: a heap (design 4)",
+      "count": 6,
+      "reasons": [
+        {
+          "name": "a copy of a pointer in a function that writes through a pointer",
+          "count": 2
+        },
+        {
+          "name": "a slice, a map or a pointer that shares memory with another place, stored in a field, an element, a map, an append, a variable of the package or a channel: in Go a write through one place is seen through the other, and the model has two copies (use one name, or store a new value)",
+          "count": 1
+        },
+        {
+          "name": "a write through a slice, a map or a pointer in a copy of a struct or an array value: in Go the value that it was copied from sees the write, and the model writes only the copy (use a pointer)",
+          "count": 1
+        },
+        {
+          "name": "a write to memory that a copy made before shares: in Go the copy sees the write, and the model writes only the place (use one name, or a pointer)",
+          "count": 1
+        },
+        {
+          "name": "comparison of two pointers (the model has no pointer identity)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:69:9",
+        "shared/shared.go:113:7",
+        "shared/shared.go:115:7",
+        "shared/shared.go:138:2",
+        "shared/shared.go:154:2",
+        "shared/shared.go:173:12"
+      ]
+    },
+    {
+      "rule": "not-shared",
+      "text": "no shared memory: a translation that is missing",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "an assignment to a pointer, slice or map parameter that the function writes: in Go the caller keeps its own value, and the model gives the caller the value of the new one (use a new variable)",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:124:2"
+      ]
+    },
+    {
+      "rule": "unclassified",
+      "text": "the check cannot tell, or no rule of the design accepts it",
+      "count": 1,
+      "reasons": [
+        {
+          "name": "a copy of a slice or map shares its memory",
+          "count": 1
+        }
+      ],
+      "positions": [
+        "shared/shared.go:82:7"
+      ]
+    }
+  ],
+  "other": [
+    {
+      "position": "shared/shared.go:62:2",
+      "message": "a for loop needs a //lean:decreases comment, so that the proof shows that it terminates"
+    }
+  ],
+  "packages": []
+}

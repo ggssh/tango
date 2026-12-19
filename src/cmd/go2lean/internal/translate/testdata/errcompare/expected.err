@@ -1,0 +1,2 @@
+input.go:3:34: unsupported: comparison of two error values, other than with nil or a package-level variable with an errors.New value (each errors.New makes a new error)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40

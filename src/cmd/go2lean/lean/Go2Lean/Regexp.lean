@@ -1,0 +1,1059 @@
+/-
+Models of `regexp` (issue #70): `regexp.Compile`, `regexp.MustCompile`,
+`regexp.MatchString`, `regexp.QuoteMeta` and the methods `Match`, `MatchString`,
+`FindString`, `FindIndex`, `FindStringIndex`, `FindStringSubmatch`, `FindStringSubmatchIndex`,
+`FindAllString`, `Split`, `ReplaceAllString`, `ReplaceAllLiteralString`, `NumSubexp`
+and `String` of a `*regexp.Regexp`.
+
+A `Regexp` is the pattern and its syntax tree (`Re`). The functions are
+trusted functions of the pattern and the input: a backtracking matcher that
+gives the match that Go gives (the leftmost match, and among the matches at
+that place, the first that a backtracking matcher finds, which is the rule of
+Go for the syntax of Perl). The differential test compares the model with Go
+on many patterns and inputs (`examples/regexps`). The proofs are shallow: a
+function does not panic, `Compile` gives a value or an error, and a
+submatch slice is empty or has `NumSubexp + 1` elements.
+
+The syntax that the model knows: a literal, `.`, a class `[a-z]` (with a
+range, `^`, and the escapes `\d \D \w \W \s \S` and a character), `^`, `$`,
+`\A`, `\z`, `\b`, `\B`, a group `(…)`, `(?:…)`, `(?P<name>…)`, `(?<name>…)`,
+a choice `|`, and the repetitions `* + ? {n} {n,} {n,m}` with the lazy forms.
+Another syntax (flags such as `(?i)`, `\p{L}`, `\x41`, `[[:alpha:]]`, `\Q…\E`)
+gives a compile error in the model, which Go may accept; the translator
+rejects a constant pattern with such a syntax (see `docs/trust.md`).
+
+The model has a fuel for the matcher: a match that needs more steps than the
+fuel (a pattern with nested repetitions on a long text) gives no match. The text
+of a compile error has the message of Go and not its fragment.
+
+| Go | Model |
+|---|---|
+| `regexp.Compile(p)`, `regexp.MustCompile(p)` | `Std.regexpCompile`, `Std.regexpMustCompile` |
+| `regexp.MatchString(p, s)`, `regexp.QuoteMeta(s)` | `Std.regexpMatchStringPat`, `Std.regexpQuoteMeta` |
+| `re.Match(b)` | `Std.regexpMatch` |
+| `re.MatchString(s)`, `re.FindString(s)` | `Std.regexpMatchString`, `Std.regexpFindString` |
+| `re.FindIndex(b)` | `Std.regexpFindIndex` |
+| `re.FindStringIndex(s)`, `re.FindStringSubmatchIndex(s)` | `Std.regexpFindStringIndex`, `Std.regexpFindStringSubmatchIndex` |
+| `re.FindStringSubmatch(s)`, `re.FindAllString(s, n)` | `Std.regexpFindStringSubmatch`, `Std.regexpFindAllString` |
+| `re.ReplaceAllString(s, r)`, `re.ReplaceAllLiteralString(s, r)` | `Std.regexpReplaceAllString`, `Std.regexpReplaceAllLiteralString` |
+| `re.Split(s, n)` | `Std.regexpSplit` |
+| `re.NumSubexp()`, `re.String()` | `Std.regexpNumSubexp`, `Std.regexpString` |
+-/
+import Go2Lean.Monad
+import Go2Lean.Int
+import Go2Lean.Str
+import Go2Lean.Slice
+import Go2Lean.Sub
+import Go2Lean.Strings
+import Go2Lean.Errors
+
+open Std.WP
+
+namespace Go2Lean
+
+/-- A class of runes: the ranges, the groups that are negated (from `\D`, `\W`
+and `\S` in a class), and whether the whole class is negated. -/
+structure Cls where
+  neg : Bool
+  ranges : List (Nat × Nat)
+  nots : List (List (Nat × Nat))
+  deriving DecidableEq
+
+/-- The syntax tree of a regular expression. -/
+inductive Re where
+  | empty
+  | char (r : Nat)
+  | any
+  | cls (c : Cls)
+  | bot
+  | eot
+  | wordB
+  | notWordB
+  | cat (a b : Re)
+  | alt (a b : Re)
+  | group (n : Nat) (r : Re)
+  | star (greedy : Bool) (r : Re)
+  | plus (greedy : Bool) (r : Re)
+  /-- A later iteration of `plus`: the parser does not make it. An iteration that matches the empty text ends the thread, as in Go. -/
+  | plusIter (greedy : Bool) (r : Re)
+  | quest (greedy : Bool) (r : Re)
+  deriving DecidableEq, Inhabited
+
+/-- A `*regexp.Regexp`: the pattern, its tree, the number of groups and their names. -/
+structure Regexp where
+  src : GoString
+  prog : Re
+  ncap : Nat
+  names : List (Nat × List UInt8)
+  ncap_lt : ncap < 2 ^ 61
+  deriving DecidableEq
+
+instance : Inhabited Regexp := ⟨⟨default, .empty, 0, [], by decide⟩⟩
+
+instance : GoShow Regexp := ⟨fun _ => "{}"⟩
+
+namespace Re
+
+abbrev B := List UInt8
+abbrev Caps := Array (Option Nat)
+
+def byte (c : Char) : UInt8 := c.toNat.toUInt8
+def msg (s : String) : B := s.toUTF8.toList
+
+def inRanges (rs : List (Nat × Nat)) (r : Nat) : Bool := rs.any fun (lo, hi) => lo ≤ r && r ≤ hi
+
+def clsHas (c : Cls) (r : Nat) : Bool :=
+  (inRanges c.ranges r || c.nots.any fun g => !inRanges g r) != c.neg
+
+def isWordByte (b : UInt8) : Bool :=
+  (48 ≤ b && b ≤ 57) || (65 ≤ b && b ≤ 90) || (97 ≤ b && b ≤ 122) || b == 95
+
+def wordAt (inp : Array UInt8) (i : Nat) : Bool := i < inp.size && isWordByte inp[i]!
+def wordBefore (inp : Array UInt8) (i : Nat) : Bool := 0 < i && isWordByte inp[i - 1]!
+
+def runeAt (inp : Array UInt8) (i : Nat) : Nat × Nat :=
+  let (r, w) := GoString.decodeAt inp i
+  (r.toInt.toNat, w)
+
+/-- The number of nodes. -/
+def size : Re → Nat
+  | .cat a b => a.size + b.size + 1
+  | .alt a b => a.size + b.size + 1
+  | .group _ r => r.size + 1
+  | .star _ r => r.size + 1
+  | .plus _ r => r.size + 1
+  | .plusIter _ r => r.size + 1
+  | .quest _ r => r.size + 1
+  | _ => 1
+
+/-- Try the first, and the second if the first gives nothing. -/
+def first {α : Type} (a : Option α) (b : Unit → Option α) : Option α :=
+  match a with
+  | some x => some x
+  | none => b ()
+
+/-- The backtracking matcher, with a continuation `k` for the rest of the pattern. The
+priority of the alternatives is that of Go. A repetition of something that can
+match the empty text does not loop on an empty match, as in Go. -/
+def run (inp : Array UInt8) : Nat → Re → Nat → Caps → (Nat → Caps → Option (Nat × Caps)) → Option (Nat × Caps)
+  | 0, _, _, _, _ => none
+  | fuel + 1, r, i, c, k =>
+    match r with
+    | .empty => k i c
+    | .char x =>
+      if i < inp.size then
+        let (r', w) := runeAt inp i
+        if r' == x then k (i + w) c else none
+      else none
+    | .any =>
+      if i < inp.size then
+        let (r', w) := runeAt inp i
+        if r' != 10 then k (i + w) c else none
+      else none
+    | .cls cl =>
+      if i < inp.size then
+        let (r', w) := runeAt inp i
+        if clsHas cl r' then k (i + w) c else none
+      else none
+    | .bot => if i == 0 then k i c else none
+    | .eot => if i == inp.size then k i c else none
+    | .wordB => if wordBefore inp i != wordAt inp i then k i c else none
+    | .notWordB => if wordBefore inp i == wordAt inp i then k i c else none
+    | .cat a b => run inp fuel a i c (fun i' c' => run inp fuel b i' c' k)
+    | .alt a b => first (run inp fuel a i c k) (fun _ => run inp fuel b i c k)
+    | .group n x =>
+      run inp fuel x i (c.set! (2 * n) (some i)) (fun i' c' => k i' (c'.set! (2 * n + 1) (some i')))
+    | .quest g x =>
+      if g then first (run inp fuel x i c k) (fun _ => k i c)
+      else first (k i c) (fun _ => run inp fuel x i c k)
+    | .plus g x =>
+      run inp fuel x i c fun i' c' =>
+        let rep : Unit → Option (Nat × Caps) := fun _ => if i < i' then run inp fuel (.plusIter g x) i' c' k else none
+        if g then first (rep ()) (fun _ => k i' c') else first (k i' c') rep
+    | .plusIter g x =>
+      run inp fuel x i c fun i' c' =>
+        if i' == i then none
+        else
+          let rep : Unit → Option (Nat × Caps) := fun _ => run inp fuel (.plusIter g x) i' c' k
+          if g then first (rep ()) (fun _ => k i' c') else first (k i' c') rep
+    | .star g x =>
+      if g then first (run inp fuel (.plus g x) i c k) (fun _ => k i c)
+      else first (k i c) (fun _ => run inp fuel (.plus g x) i c k)
+
+/-- The leftmost match that starts at `start` or later: the groups as byte positions. -/
+def search (re : Regexp) (inp : Array UInt8) (start : Nat) : Option Caps :=
+  let fuel := 200 * (inp.size + 2) * (re.prog.size + 1) + 10000
+  let caps0 : Caps := Array.replicate (2 * (re.ncap + 1)) none
+  let rec go : Nat → Nat → Option Caps
+    | 0, _ => none
+    | n + 1, s =>
+      if inp.size < s then none
+      else
+        match run inp fuel re.prog s caps0 (fun e c => some (e, c)) with
+        | some (e, c) => some ((c.set! 0 (some s)).set! 1 (some e))
+        | none => if s < inp.size then go n (s + (runeAt inp s).2) else none
+  go (inp.size + 2) start
+
+/-- The start and the end of a group. -/
+def span (c : Caps) (n : Nat) : Option (Nat × Nat) :=
+  match c[2 * n]?.getD none, c[2 * n + 1]?.getD none with
+  | some a, some b => some (a, b)
+  | _, _ => none
+
+def sub (inp : Array UInt8) (a b : Nat) : GoString := GoString.ofBytes (inp.extract a b).toList
+
+/-- The matches of `FindAll`: the rules of Go for empty matches. -/
+def allMatches (re : Regexp) (inp : Array UInt8) (limit : Nat) : List Caps :=
+  let rec go : Nat → Nat → Option Nat → Nat → List Caps
+    | 0, _, _, _ => []
+    | fuel + 1, pos, prevEnd, count =>
+      if limit ≤ count || inp.size < pos then []
+      else
+        match search re inp pos with
+        | none => []
+        | some c =>
+          let s := (span c 0).getD (0, 0)
+          let (accept, pos') :=
+            if s.2 == pos then
+              (some s.1 != prevEnd, if pos < inp.size then pos + (runeAt inp pos).2 else inp.size + 1)
+            else (true, s.2)
+          if accept then c :: go fuel pos' (some s.2) (count + 1) else go fuel pos' (some s.2) count
+  go (inp.size + 3) 0 none 0
+
+def isNameByte (b : UInt8) : Bool := isWordByte b
+
+/-- Go `extract`: a name or number after `$`, and the rest. -/
+def extract (t : B) : Option (B × Int × B) :=
+  if t.isEmpty then none
+  else
+    let brace := t.head? == some (byte '{')
+    let t1 := if brace then t.drop 1 else t
+    let name := t1.takeWhile isNameByte
+    if name.isEmpty then none
+    else
+      let after := t1.drop name.length
+      if brace && after.head? != some (byte '}') then none
+      else
+        let rest := if brace then after.drop 1 else after
+        let digits := name.all fun b => 48 ≤ b && b ≤ 57
+        let num : Int :=
+          if !digits || name.length > 8 then -1
+          else if name.head? == some (byte '0') && name.length > 1 then -1
+          else name.foldl (fun n b => n * 10 + (b.toNat - 48 : Nat)) 0
+        some (name, num, rest)
+
+/-- Go `re.expand`: the template with `$1`, `${name}` and `$$`. -/
+def expand (re : Regexp) (inp : Array UInt8) (c : Caps) : Nat → B → B
+  | 0, t => t
+  | fuel + 1, t =>
+    match t.findIdx? (· == byte '$') with
+    | none => t
+    | some i =>
+      let before := t.take i
+      let t1 := t.drop (i + 1)
+      if t1.head? == some (byte '$') then before ++ [byte '$'] ++ expand re inp c fuel (t1.drop 1)
+      else
+        match extract t1 with
+        | none => before ++ [byte '$'] ++ expand re inp c fuel t1
+        | some (name, num, rest) =>
+          let v : B :=
+            if 0 ≤ num then
+              match span c num.toNat with
+              | some (a, b) => (inp.extract a b).toList
+              | none => []
+            else
+              -- The first group with the name that took part in the match: two groups can have one name.
+              match (re.names.filter (fun p => p.2 == name)).findSome? (fun p => span c p.1) with
+              | some (a, b) => (inp.extract a b).toList
+              | none => []
+          before ++ v ++ expand re inp c fuel rest
+
+/-- Go `re.replaceAll`: the replacement text for a match is `repl`. -/
+def replaceAll (re : Regexp) (inp : Array UInt8) (repl : Caps → B) : B :=
+  let rec go : Nat → Nat → Nat → B
+    | 0, lastEnd, _ => (inp.extract lastEnd inp.size).toList
+    | fuel + 1, lastEnd, searchPos =>
+      if inp.size < searchPos then (inp.extract lastEnd inp.size).toList
+      else
+        match search re inp searchPos with
+        | none => (inp.extract lastEnd inp.size).toList
+        | some c =>
+          let (a0, a1) := (span c 0).getD (0, 0)
+          let copied := (inp.extract lastEnd a0).toList
+          let r := if lastEnd < a1 || a0 == 0 then repl c else []
+          let width := if searchPos < inp.size then (runeAt inp searchPos).2 else 0
+          let pos' :=
+            if a1 < searchPos + width then searchPos + width
+            else if a1 < searchPos + 1 then searchPos + 1
+            else a1
+          copied ++ r ++ go fuel a1 pos'
+  go (inp.size + 3) 0 0
+
+
+/-! ## The parser -/
+
+/-- The state of the parser: the rest of the pattern, the number of groups and their names. -/
+structure PS where
+  rest : B
+  ncap : Nat
+  names : List (Nat × B)
+
+def isDigitB (b : UInt8) : Bool := 48 ≤ b && b ≤ 57
+def isAlnumB (b : UInt8) : Bool := isDigitB b || (65 ≤ b && b ≤ 90) || (97 ≤ b && b ≤ 122)
+
+/-- `\d`, `\s` and `\w` and the negated forms: the ranges, and whether they are negated. -/
+def perlClass (c : UInt8) : Option (List (Nat × Nat) × Bool) :=
+  if c == byte 'd' then some ([(48, 57)], false)
+  else if c == byte 'D' then some ([(48, 57)], true)
+  else if c == byte 's' then some ([(9, 10), (12, 13), (32, 32)], false)
+  else if c == byte 'S' then some ([(9, 10), (12, 13), (32, 32)], true)
+  else if c == byte 'w' then some ([(48, 57), (65, 90), (95, 95), (97, 122)], false)
+  else if c == byte 'W' then some ([(48, 57), (65, 90), (95, 95), (97, 122)], true)
+  else none
+
+/-- The rune of a single-character escape. -/
+def escapeRune (c : UInt8) : Option Nat :=
+  if c < 128 && !isAlnumB c then some c.toNat
+  else if c == byte 'a' then some 7
+  else if c == byte 'f' then some 12
+  else if c == byte 'n' then some 10
+  else if c == byte 'r' then some 13
+  else if c == byte 't' then some 9
+  else if c == byte 'v' then some 11
+  else none
+
+def isOctB (b : UInt8) : Bool := 48 ≤ b && b ≤ 55
+
+/-- An escape, after its `\`: the rune and the rest. The octal escapes are those of
+Go: `\0` with up to two more octal digits, and `\1` to `\7` with one or two more
+(a single digit from 1 to 7 would be a back reference, which Go does not have). -/
+def escapeAt (e : UInt8) (r : B) : Option (Nat × B) :=
+  if isOctB e then
+    if e != byte '0' && !(match r with | d :: _ => isOctB d | [] => false) then none
+    else
+      let ds := (r.take 2).takeWhile isOctB
+      some (ds.foldl (fun n d => n * 8 + (d.toNat - 48)) (e.toNat - 48), r.drop ds.length)
+  else (escapeRune e).map (·, r)
+
+/-- A character of the pattern that is not an escape: the rune and the rest. -/
+def literalRune (t : B) : Except B (Nat × B) :=
+  match t with
+  | [] => .error (msg "unexpected end")
+  | _ =>
+    let arr := t.toArray
+    let (r, w) := runeAt arr 0
+    if r == 0xFFFD && w == 1 then .error (msg "invalid UTF-8") else .ok (r, t.drop w)
+
+/-- `parseInt` of Go: a number without a leading zero, or -1 if it is too large. -/
+def parseInt (t : B) : Option (Int × B) :=
+  let ds := t.takeWhile isDigitB
+  if ds.isEmpty then none
+  else if ds.length > 1 && ds.head? == some 48 then none
+  else
+    let v : Int := ds.foldl (fun n b => if n < 0 || n ≥ 100000000 then -1 else n * 10 + (b.toNat - 48 : Nat)) 0
+    some (v, t.drop ds.length)
+
+/-- `{n}`, `{n,}` and `{n,m}` at the start of `t`: the bounds (-1 for no maximum) and the rest. -/
+def parseBrace (t : B) : Option (Int × Int × B) :=
+  match t with
+  | c :: s =>
+    if c != byte '{' then none
+    else
+      match parseInt s with
+      | none => none
+      | some (mn, s1) =>
+        match s1 with
+        | [] => none
+        | d :: s2 =>
+          if d == byte '}' then some (mn, mn, s2)
+          else if d != byte ',' then none
+          else
+            match s2 with
+            | [] => none
+            | e :: s3 =>
+              if e == byte '}' then some (mn, -1, s3)
+              else
+                match parseInt s2 with
+                | none => none
+                | some (mx, s4) =>
+                  match s4 with
+                  | f :: s5 => if f == byte '}' then some ((if mx < 0 then -1 else mn), mx, s5) else none
+                  | [] => none
+  | [] => none
+
+def repN (x : Re) : Nat → Re
+  | 0 => .empty
+  | 1 => x
+  | n + 2 => .cat x (repN x (n + 1))
+
+def nestedQuest (g : Bool) (x : Re) : Nat → Re
+  | 0 => .empty
+  | k + 1 => .quest g (.cat x (nestedQuest g x k))
+
+/-- The expansion of `x{mn,mx}` (Go `simplify`). -/
+def applyBrace (g : Bool) (x : Re) (mn mx : Nat) (unbounded : Bool) : Re :=
+  if unbounded then
+    if mn == 0 then .star g x else if mn == 1 then .plus g x else .cat (repN x (mn - 1)) (.plus g x)
+  else if mn == mx then repN x mn
+  else .cat (repN x mn) (nestedQuest g x (mx - mn))
+
+def catAll : List Re → Re
+  | [] => .empty
+  | [x] => x
+  | x :: xs => .cat x (catAll xs)
+
+/-- A single class item: a character, or a range `a-z`, after a `[`; the rest. -/
+def classChar (t : B) : Except B (Nat × B) :=
+  match t with
+  | c :: r =>
+    if c == byte '\\' then
+      match r with
+      | [] => .error (msg "trailing backslash at end of expression")
+      | e :: r' =>
+        match escapeAt e r' with
+        | some (v, r'') => .ok (v, r'')
+        | none => .error (msg "invalid escape sequence")
+    else literalRune t
+  | [] => .error (msg "missing closing ]")
+
+/-- The class after `[`: the class and the rest. -/
+def parseClass (fuel : Nat) (t0 : B) : Except B (Re × B) :=
+  let (neg, t1) := if t0.head? == some (byte '^') then (true, t0.drop 1) else (false, t0)
+  let rec go : Nat → Bool → B → List (Nat × Nat) → List (List (Nat × Nat)) → Except B (Re × B)
+    | 0, _, _, _, _ => .error (msg "class too long")
+    | f + 1, first, t, rs, ns =>
+      match t with
+      | [] => .error (msg "missing closing ]")
+      | c :: rest =>
+        if c == byte ']' && !first then .ok (.cls ⟨neg, rs, ns⟩, rest)
+        else if c == byte '[' && rest.head? == some (byte ':') then .error (msg "unsupported: character class name")
+        else
+          let perl : Option (List (Nat × Nat) × Bool) :=
+            if c == byte '\\' then (match rest with | e :: _ => perlClass e | [] => none) else none
+          match perl with
+          | some (rg, isNeg) =>
+            if isNeg then go f false (rest.drop 1) rs (rg :: ns) else go f false (rest.drop 1) (rg ++ rs) ns
+          | none =>
+            if c == byte '\\' && (match rest with | e :: _ => e == byte 'p' || e == byte 'P' || e == byte 'x' || e == byte 'Q' | [] => false) then
+              .error (msg "unsupported: escape")
+            else
+              match classChar t with
+              | .error e => .error e
+              | .ok (lo, t2) =>
+                if t2.head? == some (byte '-') && t2.length ≥ 2 && t2[1]! != byte ']' then
+                  match classChar (t2.drop 1) with
+                  | .error e => .error e
+                  | .ok (hi, t3) =>
+                    if hi < lo then .error (msg "invalid character class range") else go f false t3 ((lo, hi) :: rs) ns
+                else go f false t2 ((lo, lo) :: rs) ns
+  go (t1.length + 2) true t1 [] []
+
+def isRepeatAt (t : B) : Bool :=
+  match t with
+  | c :: _ => c == byte '*' || c == byte '+' || c == byte '?' || (parseBrace t).isSome
+  | [] => false
+
+/-- A repetition operator after an item. -/
+def parseRepeat (x : Re) (ps : PS) : Except B (Re × PS) :=
+  match ps.rest with
+  | c :: r =>
+    let simple : Option (Bool → Re) :=
+      if c == byte '*' then some (fun g => .star g x)
+      else if c == byte '+' then some (fun g => .plus g x)
+      else if c == byte '?' then some (fun g => .quest g x)
+      else none
+    match simple with
+    | some mk =>
+      let (g, r') := if r.head? == some (byte '?') then (false, r.drop 1) else (true, r)
+      if isRepeatAt r' then .error (msg "invalid nested repetition operator")
+      else .ok (mk g, { ps with rest := r' })
+    | none =>
+      match parseBrace ps.rest with
+      | none => .ok (x, ps)
+      | some (mn, mx, r') =>
+        if mn < 0 || mn > 1000 || mx > 1000 || (0 ≤ mx && mn > mx) then .error (msg "invalid repeat count")
+        else
+          let (g, r'') := if r'.head? == some (byte '?') then (false, r'.drop 1) else (true, r')
+          if isRepeatAt r'' then .error (msg "invalid nested repetition operator")
+          else .ok (applyBrace g x mn.toNat (if mx < 0 then 0 else mx.toNat) (mx < 0), { ps with rest := r'' })
+  | [] => .ok (x, ps)
+
+mutual
+/-- An alternation: the choices up to a `)` or the end. -/
+def parseAlt : Nat → PS → Except B (Re × PS)
+  | 0, _ => .error (msg "expression too nested")
+  | f + 1, ps =>
+    match parseConcat f ps [] with
+    | .error e => .error e
+    | .ok (a, ps1) =>
+      if ps1.rest.head? == some (byte '|') then
+        match parseAlt f { ps1 with rest := ps1.rest.drop 1 } with
+        | .error e => .error e
+        | .ok (b, ps2) => .ok (.alt a b, ps2)
+      else .ok (a, ps1)
+
+/-- A sequence of items (in `acc`, last first). -/
+def parseConcat : Nat → PS → List Re → Except B (Re × PS)
+  | 0, _, _ => .error (msg "expression too long")
+  | f + 1, ps, acc =>
+    match ps.rest with
+    | [] => .ok (catAll acc.reverse, ps)
+    | c :: _ =>
+      if c == byte '|' || c == byte ')' then .ok (catAll acc.reverse, ps)
+      else
+        match parseAtom f ps with
+        | .error e => .error e
+        | .ok (x, ps1) =>
+          match parseRepeat x ps1 with
+          | .error e => .error e
+          | .ok (y, ps2) => parseConcat f ps2 (y :: acc)
+
+/-- One item. -/
+def parseAtom : Nat → PS → Except B (Re × PS)
+  | 0, _ => .error (msg "expression too long")
+  | f + 1, ps =>
+    match ps.rest with
+    | [] => .error (msg "unexpected end")
+    | c :: r =>
+      if c == byte '(' then parseGroup f { ps with rest := r }
+      else if c == byte '[' then
+        match parseClass (r.length + 2) r with
+        | .error e => .error e
+        | .ok (x, r') => .ok (x, { ps with rest := r' })
+      else if c == byte '.' then .ok (.any, { ps with rest := r })
+      else if c == byte '^' then .ok (.bot, { ps with rest := r })
+      else if c == byte '$' then .ok (.eot, { ps with rest := r })
+      else if c == byte '\\' then
+        match r with
+        | [] => .error (msg "trailing backslash at end of expression")
+        | e :: r' =>
+          match perlClass e with
+          | some (rg, isNeg) => .ok (.cls ⟨isNeg, rg, []⟩, { ps with rest := r' })
+          | none =>
+            if e == byte 'b' then .ok (.wordB, { ps with rest := r' })
+            else if e == byte 'B' then .ok (.notWordB, { ps with rest := r' })
+            else if e == byte 'A' then .ok (.bot, { ps with rest := r' })
+            else if e == byte 'z' then .ok (.eot, { ps with rest := r' })
+            else if e == byte 'p' || e == byte 'P' || e == byte 'x' || e == byte 'Q' || e == byte 'C' then
+              .error (msg "unsupported: escape")
+            else
+              match escapeAt e r' with
+              | some (v, r'') => .ok (.char v, { ps with rest := r'' })
+              | none => .error (msg "invalid escape sequence")
+      else if c == byte '*' || c == byte '+' || c == byte '?' then .error (msg "missing argument to repetition operator")
+      else if (parseBrace ps.rest).isSome then .error (msg "missing argument to repetition operator")
+      else
+        match literalRune ps.rest with
+        | .error e => .error e
+        | .ok (v, r') => .ok (.char v, { ps with rest := r' })
+
+/-- The rest of a group after its `(`. -/
+def parseGroup : Nat → PS → Except B (Re × PS)
+  | 0, _ => .error (msg "expression too nested")
+  | f + 1, ps =>
+    let close (x : Re) (cap : Option Nat) (ps' : PS) : Except B (Re × PS) :=
+      if ps'.rest.head? == some (byte ')') then
+        .ok ((match cap with | some n => .group n x | none => x), { ps' with rest := ps'.rest.drop 1 })
+      else .error (msg "missing closing )")
+    match ps.rest with
+    | q :: r =>
+      if q == byte '?' then
+        match r with
+        | c :: r' =>
+          if c == byte ':' then
+            match parseAlt f { ps with rest := r' } with
+            | .error e => .error e
+            | .ok (x, ps1) => close x none ps1
+          else if c == byte 'P' && r'.head? == some (byte '<') then parseNamed f ps (r'.drop 1)
+          else if c == byte '<' && (match r' with | d :: _ => d != byte '=' && d != byte '!' | [] => true) then parseNamed f ps r'
+          else .error (msg "unsupported: group syntax")
+        | [] => .error (msg "missing argument to repetition operator")
+      else
+        let n := ps.ncap + 1
+        match parseAlt f { ps with ncap := n } with
+        | .error e => .error e
+        | .ok (x, ps1) => close x (some n) ps1
+    | [] =>
+      let n := ps.ncap + 1
+      match parseAlt f { ps with ncap := n } with
+      | .error e => .error e
+      | .ok (x, ps1) => close x (some n) ps1
+
+/-- A named group, after `(?P<` or `(?<`. -/
+def parseNamed : Nat → PS → B → Except B (Re × PS)
+  | 0, _, _ => .error (msg "expression too nested")
+  | f + 1, ps, t =>
+    let name := t.takeWhile (· != byte '>')
+    let after := t.drop name.length
+    if after.isEmpty || name.isEmpty || !name.all isNameByte then .error (msg "invalid named capture")
+    else
+      let n := ps.ncap + 1
+      match parseAlt f { rest := after.drop 1, ncap := n, names := (n, name) :: ps.names } with
+      | .error e => .error e
+      | .ok (x, ps1) =>
+        if ps1.rest.head? == some (byte ')') then .ok (.group n x, { ps1 with rest := ps1.rest.drop 1 })
+        else .error (msg "missing closing )")
+end
+
+/-! ## The limits of Go
+
+Go gives an error for a pattern that is too large (issue #70). The model must give an
+error for each of them: if it compiled one, a proof that `MustCompile` does not panic, or
+about the branch `err == nil`, would not be about Go. Go has three limits
+(`regexp/syntax`, parse.go):
+
+- the counts of nested repetitions with braces: along each chain of them, the product
+  of the counts is at most 1000 (`repeatIsValid`, "invalid repeat count"; `repeatsOk`);
+- the size of the compiled program: at most `maxSize` instructions (`calcSize`,
+  "expression too large"; `goSize`);
+- the height of the tree: at most 1000 (`calcHeight`, "expression nests too deeply"),
+  and the number of runes in the tree. The model does not compute the height of the tree
+  of Go: it gives an error for a pattern of more than 1000 bytes. The height of the tree
+  of Go is at most the length of the pattern (each level of the tree takes at least one
+  byte; `TestRegexpHeight` in `internal/translate` checks this on random patterns), and
+  a pattern of 1000 bytes has at most 5000 runes in its classes. So this is an error
+  where Go has none for a pattern of more than 1000 bytes (`docs/trust.md`). -/
+
+/-- The most bytes of a pattern that the model compiles. -/
+def maxLen : Nat := 1000
+
+/-- Go `maxSize`: 128 MB of instructions of 40 bytes. -/
+def maxSize : Nat := 128 * 2 ^ 20 / 40
+
+/-- Go `calcSize`, on the tree of the model, where the repetitions with braces are
+expanded. Go computes `x{n,m}` as the size of the expansion, so this is the size of Go,
+or more: Go also merges alternatives (`a|b` is `[ab]`) and factors their prefixes. -/
+def goSize : Re → Nat
+  | .cat a b => a.goSize + b.goSize
+  | .alt a b => a.goSize + b.goSize + 1
+  | .group _ r => r.goSize + 2
+  | .star _ r => r.goSize + 2
+  | .plus _ r => r.goSize + 1
+  | .plusIter _ r => r.goSize + 1
+  | .quest _ r => r.goSize + 1
+  | _ => 1
+
+/-- The rest of a pattern after a class, from after its `[`. -/
+def skipClass : Nat → Bool → B → B
+  | 0, _, t => t
+  | f + 1, first, t =>
+    match t with
+    | [] => []
+    | c :: r =>
+      if c == byte ']' && !first then r
+      else if c == byte '\\' then skipClass f false (r.drop 1)
+      else skipClass f false r
+
+/-- Go `repeatIsValid(re, 1000)` for each repetition with braces, on a pattern that the
+parser accepts. The need of an item is the least `n` for which Go accepts it: 0 for an
+item with no braces in it, and for `x{n,m}` the count `m` (or `n` if there is no
+maximum) times the need of `x`, and at least the count. `x{0}` needs 0 (Go does not look
+in it), and `x{0,}` needs what `x` needs. `mx` is the largest need of the items of the
+group so far, `last` the need of its last item, and `stack` the same for the groups
+around it. Each repetition must need at most 1000. -/
+def repeatsOk : Nat → B → List Nat → Nat → Nat → Bool
+  | 0, _, _, _, _ => false
+  | _, [], _, _, _ => true
+  | f + 1, c :: r, stack, mx, last =>
+    if c == byte '\\' then repeatsOk f (r.drop 1) stack (max mx last) 0
+    else if c == byte '[' then
+      let r' := if r.head? == some (byte '^') then r.drop 1 else r
+      repeatsOk f (skipClass (r'.length + 1) true r') stack (max mx last) 0
+    else if c == byte '(' then repeatsOk f r (max mx last :: stack) 0 0
+    else if c == byte ')' then
+      match stack with
+      | m :: s => repeatsOk f r s m (max mx last)
+      | [] => false
+    else if c == byte '|' then repeatsOk f r stack (max mx last) 0
+    else if c == byte '*' || c == byte '+' || c == byte '?' then repeatsOk f r stack mx last
+    else
+      match parseBrace (c :: r) with
+      | some (n, m, r') =>
+        if m == 0 then repeatsOk f r' stack mx 0
+        else if m < 0 && n == 0 then repeatsOk f r' stack mx last
+        else
+          let k := (if m < 0 then n else m).toNat
+          let need := max k (k * last)
+          if need > 1000 then false else repeatsOk f r' stack mx need
+      | none => repeatsOk f r stack (max mx last) 0
+
+/-- Go `regexp.Compile`: the compiled expression or the message of the error. -/
+def compile (src : GoString) : Except B Regexp :=
+  let t := src.data.toList
+  if t.length > maxLen then .error (msg "unsupported: a pattern of more than 1000 bytes")
+  else
+  match parseAlt (2 * t.length + 10) ⟨t, 0, []⟩ with
+  | .error e => .error e
+  | .ok (x, ps) =>
+    if !ps.rest.isEmpty then .error (msg "unexpected )")
+    else if !repeatsOk (t.length + 1) t [] 0 0 then .error (msg "invalid repeat count")
+    else if x.goSize > maxSize then .error (msg "expression too large")
+    else if h : ps.ncap < 2 ^ 61 then .ok ⟨src, x, ps.ncap, ps.names.reverse, h⟩
+    else .error (msg "too many capture groups")
+
+theorem compile_src (p : GoString) (r : Regexp) (h : compile p = .ok r) : r.src = p := by
+  unfold compile at h
+  simp only [] at h
+  repeat (first | (split at h) | (cases h; rfl) | cases h)
+
+/-- Consume separators while there is room for another field. Go skips a
+match ending at zero and suppresses the suffix if the last match starts at EOF. -/
+def splitFields (s : GoString) (beg lastStart remaining : Nat) : List Caps → List GoString
+  | [] => if lastStart = s.data.size then [] else [sub s.data beg s.data.size]
+  | c :: cs =>
+    if remaining = 0 then
+      if lastStart = s.data.size then [] else [sub s.data beg s.data.size]
+    else
+      let (a, b) := (span c 0).getD (0, 0)
+      if b = 0 then splitFields s b a remaining cs
+      else sub s.data beg a :: splitFields s b a (remaining - 1) cs
+
+theorem splitFields_length (s : GoString) (beg lastStart remaining : Nat) (cs : List Caps) :
+    (splitFields s beg lastStart remaining cs).length ≤ remaining + 1 := by
+  induction cs generalizing beg lastStart remaining with
+  | nil => simp [splitFields]; split <;> simp
+  | cons c cs ih =>
+    rw [splitFields]
+    split
+    · split <;> simp
+    · dsimp
+      split
+      · apply ih
+      · rw [List.length_cons]
+        apply Nat.succ_le_succ
+        exact Nat.le_trans (ih _ _ (remaining - 1)) (by omega)
+
+/-- The maximum number of fields representable by the requested limit. -/
+def splitLimit (n : Int64) : Nat := if n.toInt < 0 then 2 ^ 63 - 1 else n.toInt.toNat
+
+def split (r : Regexp) (s : GoString) (n : Int64) : List GoString :=
+  if n.toInt = 0 then []
+  else if r.src.data.size > 0 ∧ s.data.size = 0 then [default]
+  else
+    let limit := if n.toInt < 0 then s.data.size + 1 else n.toInt.toNat
+    splitFields s 0 0 (splitLimit n - 1) (allMatches r s.data limit)
+
+theorem split_length (r : Regexp) (s : GoString) (n : Int64) :
+    (split r s n).length ≤ splitLimit n := by
+  unfold split
+  split
+  · simp
+  · have h : 0 < splitLimit n := by unfold splitLimit; split <;> omega
+    split
+    · exact h
+    · exact Nat.le_trans (splitFields_length _ _ _ (splitLimit n - 1) _) (by omega)
+
+end Re
+
+namespace Std
+
+/-- A slice of a list: it panics at 2^63 elements, as `make` does. -/
+def mkSlice {α : Type} (l : List α) : GoM (Slice α) :=
+  if h : l.length < 2 ^ 63 then pure ⟨l.toArray, by simpa using h⟩ else throw (.panic "makeslice: len out of range")
+
+@[spec] theorem mkSlice_spec {α : Type} (l : List α) :
+    ⦃ l.length < 2 ^ 63 ⦄ mkSlice l ⦃ fun r => r.data.toList = l ⦄ := by
+  vcgen [mkSlice]
+  all_goals first | (simp; done) | omega
+
+/-- The text of the error of a pattern: the message of Go, without its fragment. -/
+def regexpError (m : List UInt8) : Err :=
+  .new none (GoString.ofBytes (Re.msg "error parsing regexp: " ++ m))
+
+/-- Go `regexp.Compile(p)`. -/
+def regexpCompile (p : GoString) : GoM (Option Regexp × Option Err) :=
+  match Re.compile p with
+  | .ok r => pure (some r, none)
+  | .error m => pure (none, some (regexpError m))
+
+@[spec] theorem regexpCompile_spec (p : GoString) :
+    ⦃ True ⦄ regexpCompile p
+    ⦃ fun (r, e) => (r = none ↔ e ≠ none) ∧ (r ≠ none ↔ e = none) ∧ ∀ x, r = some x → x.src = p ⦄ := by
+  vcgen [regexpCompile]
+  case vc1 r hr => exact ⟨by simp, by simp, fun x hx => by cases hx; exact Re.compile_src p r hr⟩
+  case vc2 m hm => exact ⟨by simp, by simp, fun x hx => by cases hx⟩
+
+/-- The `*Regexp` of a method: it panics if it is nil. -/
+def reOrPanic (re : Option Regexp) : GoM Regexp :=
+  match re with
+  | some r => pure r
+  | none => throw (.panic "invalid memory address or nil pointer dereference")
+
+/-- Go `regexp.MustCompile(p)`: it panics if `p` is not a regular expression. -/
+def regexpMustCompile (p : GoString) : GoM (Option Regexp) :=
+  match Re.compile p with
+  | .ok r => pure (some r)
+  | .error _ => throw (.panic "regexp: Compile error")
+
+@[spec] theorem regexpMustCompile_spec (p : GoString) :
+    ⦃ (Re.compile p).toBool = true ⦄ regexpMustCompile p ⦃ fun r => r ≠ none ∧ ∀ x, r = some x → x.src = p ⦄ := by
+  vcgen [regexpMustCompile]
+  case vc1 => simp
+  case vc2 _ r hr x hx => cases hx; exact Re.compile_src p r hr
+  case vc3 hpre m hm => simp [hm, Except.toBool] at hpre
+
+/-- Go `re.MatchString(s)`. -/
+def regexpMatchString (re : Option Regexp) (s : GoString) : GoM Bool := do
+  let r ← reOrPanic re
+  pure (Re.search r s.data 0).isSome
+
+@[spec] theorem regexpMatchString_spec (re : Option Regexp) (s : GoString) :
+    ⦃ re ≠ none ⦄ regexpMatchString re s
+    ⦃ fun ok => ∀ r, re = some r → ok = (Re.search r s.data 0).isSome ⦄ := by
+  vcgen [regexpMatchString, reOrPanic]
+  all_goals simp_all
+
+/-- Go `re.Match(b)` searches the original bytes, including invalid UTF-8. -/
+def regexpMatch (re : Option Regexp) (b : Slice UInt8) : GoM Bool :=
+  regexpMatchString re (GoString.ofSlice b)
+
+@[spec] theorem regexpMatch_spec (re : Option Regexp) (b : Slice UInt8) :
+    ⦃ re ≠ none ⦄ regexpMatch re b
+    ⦃ fun ok => ∀ r, re = some r → ok = (Re.search r b.data 0).isSome ⦄ :=
+  regexpMatchString_spec re (GoString.ofSlice b)
+
+/-- Go `regexp.MatchString(pattern, s)`. -/
+def regexpMatchStringPat (p s : GoString) : GoM (Bool × Option Err) :=
+  match Re.compile p with
+  | .ok r => pure ((Re.search r s.data 0).isSome, none)
+  | .error m => pure (false, some (regexpError m))
+
+@[spec] theorem regexpMatchStringPat_spec (p s : GoString) :
+    ⦃ True ⦄ regexpMatchStringPat p s ⦃ fun (_, e) => (e = none ∨ e ≠ none) ⦄ := by
+  vcgen [regexpMatchStringPat]
+  all_goals simp
+
+/-- Go `re.FindString(s)`: "" if there is no match. -/
+def regexpFindString (re : Option Regexp) (s : GoString) : GoM GoString := do
+  let r ← reOrPanic re
+  match Re.search r s.data 0 with
+  | some c => pure (match Re.span c 0 with | some (a, b) => Re.sub s.data a b | none => default)
+  | none => pure default
+
+@[spec] theorem regexpFindString_spec (re : Option Regexp) (s : GoString) :
+    ⦃ re ≠ none ⦄ regexpFindString re s ⦃ fun _ => True ⦄ := by
+  vcgen [regexpFindString, reOrPanic]
+  all_goals first | (simp; done) | (simp_all; done)
+
+/-- The groups of a match as strings: "" for a group that did not match. -/
+def submatches (r : Regexp) (s : GoString) (c : Re.Caps) : List GoString :=
+  (List.range (r.ncap + 1)).map fun n => match Re.span c n with | some (a, b) => Re.sub s.data a b | none => default
+
+/-- The groups of a match as positions: -1 for a group that did not match. -/
+def submatchIndex (r : Regexp) (c : Re.Caps) : List Int64 :=
+  (List.range (r.ncap + 1)).flatMap fun n =>
+    match Re.span c n with | some (a, b) => [Int64.ofNat a, Int64.ofNat b] | none => [-1, -1]
+
+/-- The number of groups of a `*Regexp` (0 for nil). -/
+def numSubexp (re : Option Regexp) : Nat := (re.map (·.ncap)).getD 0
+
+theorem numSubexp_lt (re : Option Regexp) : numSubexp re < 2 ^ 61 := by
+  cases re with
+  | none => simp [numSubexp]
+  | some r => simpa [numSubexp] using r.ncap_lt
+
+/-- Go `re.FindStringSubmatch(s)`: nil (an empty slice) if there is no match. -/
+def regexpFindStringSubmatch (re : Option Regexp) (s : GoString) : GoM (Slice GoString) := do
+  let r ← reOrPanic re
+  match Re.search r s.data 0 with
+  | some c => mkSlice (submatches r s c)
+  | none => pure default
+
+theorem take_length_lt {α : Type} (l : List α) : (l.take (2 ^ 62)).length < 2 ^ 63 := by
+  have := List.length_take_le (2 ^ 62) l
+  omega
+
+theorem length_flatMap_const {α β : Type} (l : List α) (f : α → List β) (k : Nat)
+    (h : ∀ x, (f x).length = k) : (l.flatMap f).length = l.length * k := by
+  induction l with
+  | nil => simp
+  | cons a l ih => simp [List.flatMap_cons, h, ih, Nat.succ_mul]; omega
+
+theorem length_submatchIndex (r : Regexp) (c : Re.Caps) :
+    (submatchIndex r c).length = (r.ncap + 1) * 2 := by
+  have := length_flatMap_const (List.range (r.ncap + 1))
+    (fun n => match Re.span c n with | some (a, b) => [Int64.ofNat a, Int64.ofNat b] | none => [-1, -1]) 2
+    (fun n => by cases Re.span c n <;> rfl)
+  simpa [submatchIndex] using this
+
+theorem length_submatches (r : Regexp) (s : GoString) (c : Re.Caps) :
+    (submatches r s c).length = r.ncap + 1 := by
+  simp [submatches]
+
+@[spec] theorem regexpFindStringSubmatch_spec (re : Option Regexp) (s : GoString) :
+    ⦃ re ≠ none ⦄ regexpFindStringSubmatch re s
+    ⦃ fun r => r.size = 0 ∨ r.size = numSubexp re + 1 ⦄ := by
+  vcgen [regexpFindStringSubmatch, reOrPanic]
+  all_goals first
+    | (simp_all; done)
+    | (rw [length_submatches]; have := (‹Regexp›).ncap_lt; omega)
+    | (rename_i hpre hr c hc sl hsl
+       right
+       have h := congrArg List.length hsl
+       rw [length_submatches] at h
+       simp [numSubexp, hr]
+       simpa using h)
+    | (left; rfl)
+
+/-- Go `re.FindStringSubmatchIndex(s)`: nil (an empty slice) if there is no match. -/
+def regexpFindStringSubmatchIndex (re : Option Regexp) (s : GoString) : GoM (Slice Int64) := do
+  let r ← reOrPanic re
+  match Re.search r s.data 0 with
+  | some c => mkSlice (submatchIndex r c)
+  | none => pure default
+
+/-- Go `re.FindStringIndex(s)`: nil (an empty slice) if there is no match. -/
+def regexpFindStringIndex (re : Option Regexp) (s : GoString) : GoM (Slice Int64) := do
+  let r ← reOrPanic re
+  match Re.search r s.data 0 with
+  | some c => mkSlice (match Re.span c 0 with | some (a, b) => [Int64.ofNat a, Int64.ofNat b] | none => [])
+  | none => pure default
+
+@[spec] theorem regexpFindStringSubmatchIndex_spec (re : Option Regexp) (s : GoString) :
+    ⦃ re ≠ none ⦄ regexpFindStringSubmatchIndex re s ⦃ fun _ => True ⦄ := by
+  vcgen [regexpFindStringSubmatchIndex, reOrPanic]
+  all_goals first
+    | (simp; done)
+    | (simp_all; done)
+    | (rw [length_submatchIndex]; have h := Regexp.ncap_lt ‹Regexp›; omega)
+
+@[spec] theorem regexpFindStringIndex_spec (re : Option Regexp) (s : GoString) :
+    ⦃ re ≠ none ⦄ regexpFindStringIndex re s ⦃ fun xs => xs.size = 0 ∨ xs.size = 2 ⦄ := by
+  vcgen [regexpFindStringIndex, reOrPanic]
+  all_goals first
+    | (simp; done)
+    | (simp_all; done)
+    | (split <;> simp; done)
+    | (rename_i h
+       have len := congrArg List.length h
+       split at len <;> simp only [Array.length_toList, List.length_cons, List.length_nil] at len <;> omega)
+
+/-- Go `re.FindIndex(b)` returns byte offsets, even for invalid UTF-8. -/
+def regexpFindIndex (re : Option Regexp) (b : Slice UInt8) : GoM (Slice Int64) :=
+  regexpFindStringIndex re (GoString.ofSlice b)
+
+@[spec] theorem regexpFindIndex_spec (re : Option Regexp) (b : Slice UInt8) :
+    ⦃ re ≠ none ⦄ regexpFindIndex re b ⦃ fun xs => xs.size = 0 ∨ xs.size = 2 ⦄ :=
+  regexpFindStringIndex_spec re (GoString.ofSlice b)
+
+/-- Go `re.FindAllString(s, n)`. -/
+def regexpFindAllString (re : Option Regexp) (s : GoString) (n : Int64) : GoM (Slice GoString) := do
+  let r ← reOrPanic re
+  if n == 0 then pure default
+  else
+    let limit := if n < 0 then s.data.size + 1 else (n.toInt).toNat
+    let l := (Re.allMatches r s.data limit).map fun c =>
+      match Re.span c 0 with | some (a, b) => Re.sub s.data a b | none => default
+    mkSlice (l.take (2 ^ 62))
+
+@[spec] theorem regexpFindAllString_spec (re : Option Regexp) (s : GoString) (n : Int64) :
+    ⦃ re ≠ none ⦄ regexpFindAllString re s n ⦃ fun _ => True ⦄ := by
+  vcgen [regexpFindAllString, reOrPanic]
+  all_goals first
+    | (simp; done)
+    | (simp_all; done)
+    | exact take_length_lt _
+
+/-- Go `re.Split(s, n)` checks the zero limit before inspecting the receiver. -/
+def regexpSplit (re : Option Regexp) (s : GoString) (n : Int64) : GoM (Slice GoString) := do
+  if n = 0 then return default
+  let r ← reOrPanic re
+  mkSlice (Re.split r s n)
+
+@[spec] theorem regexpSplit_spec (re : Option Regexp) (s : GoString) (n : Int64) :
+    ⦃ re ≠ none ∨ n = 0 ⦄ regexpSplit re s n
+    ⦃ fun xs => xs.size ≤ Re.splitLimit n ⦄ := by
+  vcgen [regexpSplit, reOrPanic]
+  all_goals first
+    | (simp; done)
+    | (simp_all; done)
+    | (apply Nat.lt_of_le_of_lt (Re.split_length _ _ _); unfold Re.splitLimit; split <;> have := n.toInt_lt <;> omega)
+    | (rename_i xs hx; have h := Re.split_length ‹Regexp› s n; rw [← hx, Array.length_toList] at h; exact h)
+
+/-- Go `re.ReplaceAllString(src, repl)`: `$1` and `${name}` in `repl` are the groups. -/
+def regexpReplaceAllString (re : Option Regexp) (src repl : GoString) : GoM GoString := do
+  let r ← reOrPanic re
+  let t := repl.data.toList
+  pure (GoString.ofBytes (Re.replaceAll r src.data (fun c => Re.expand r src.data c (t.length + 1) t)))
+
+/-- Go `re.ReplaceAllLiteralString(src, repl)`. -/
+def regexpReplaceAllLiteralString (re : Option Regexp) (src repl : GoString) : GoM GoString := do
+  let r ← reOrPanic re
+  pure (GoString.ofBytes (Re.replaceAll r src.data (fun _ => repl.data.toList)))
+
+@[spec] theorem regexpReplaceAllString_spec (re : Option Regexp) (src repl : GoString) :
+    ⦃ re ≠ none ⦄ regexpReplaceAllString re src repl ⦃ fun _ => True ⦄ := by
+  vcgen [regexpReplaceAllString, reOrPanic]
+  all_goals simp_all
+
+@[spec] theorem regexpReplaceAllLiteralString_spec (re : Option Regexp) (src repl : GoString) :
+    ⦃ re ≠ none ⦄ regexpReplaceAllLiteralString re src repl ⦃ fun _ => True ⦄ := by
+  vcgen [regexpReplaceAllLiteralString, reOrPanic]
+  all_goals simp_all
+
+/-- Go `re.NumSubexp()`. -/
+def regexpNumSubexp (re : Option Regexp) : GoM Int64 := do
+  let r ← reOrPanic re
+  pure (Int64.ofNat r.ncap)
+
+@[spec] theorem regexpNumSubexp_spec (re : Option Regexp) :
+    ⦃ re ≠ none ⦄ regexpNumSubexp re ⦃ fun n => n.toInt = (numSubexp re : Int) ∧ numSubexp re < 2 ^ 61 ⦄ := by
+  vcgen [regexpNumSubexp, reOrPanic]
+  all_goals first
+    | (simp_all; done)
+    | exact numSubexp_lt _
+    | (rename_i hpre hr
+       have := (‹Regexp›).ncap_lt
+       simp only [Int64.toInt_ofNat', Int64.size, numSubexp, hr]
+       simp only [Option.map_some, Option.getD_some]
+       exact Int.bmod_eq_of_le (by omega) (by omega))
+
+/-- Go `re.String()`: the pattern. -/
+def regexpString (re : Option Regexp) : GoM GoString := do
+  let r ← reOrPanic re
+  pure r.src
+
+@[spec] theorem regexpString_spec (re : Option Regexp) :
+    ⦃ re ≠ none ⦄ regexpString re ⦃ fun s => ∀ x, re = some x → s = x.src ⦄ := by
+  vcgen [regexpString, reOrPanic]
+  all_goals first
+    | (simp_all; done)
+    | (rename_i hpre hr x hx; rw [hr] at hx; cases hx; rfl)
+
+/-- Go `regexp.QuoteMeta(s)`: a backslash before each special character. -/
+def regexpQuoteMeta (s : GoString) : GoM GoString :=
+  pure (GoString.ofBytes (s.data.toList.flatMap fun b =>
+    if Re.byte '\\' == b || ".+*?()|[]{}^$".toList.any (fun c => Re.byte c == b) then [Re.byte '\\', b] else [b]))
+
+theorem length_flatMap_le {α β : Type} (l : List α) (f : α → List β) (k : Nat)
+    (h : ∀ x, (f x).length ≤ k) : (l.flatMap f).length ≤ l.length * k := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    rw [List.flatMap_cons, List.length_append, List.length_cons, Nat.succ_mul]
+    have := h a
+    omega
+
+theorem ofBytes_size {l : List UInt8} (h : l.length < 2 ^ 63) : (GoString.ofBytes l).size = l.length := by
+  have := congrArg List.length (GoString.ofBytes_data h)
+  simpa using this
+
+@[spec] theorem regexpQuoteMeta_spec (s : GoString) :
+    ⦃ s.size < 2 ^ 62 ⦄ regexpQuoteMeta s ⦃ fun r => r.size ≤ 2 * s.size ⦄ := by
+  vcgen [regexpQuoteMeta]
+  rename_i hpre
+  have hl := length_flatMap_le s.data.toList
+    (fun b => if Re.byte '\\' == b || ".+*?()|[]{}^$".toList.any (fun c => Re.byte c == b) then [Re.byte '\\', b] else [b]) 2
+    (fun b => by split <;> simp)
+  simp only [Array.length_toList] at hl
+  have h2 : (s.data.toList.flatMap fun b =>
+      if Re.byte '\\' == b || ".+*?()|[]{}^$".toList.any (fun c => Re.byte c == b) then [Re.byte '\\', b] else [b]).length < 2 ^ 63 := by
+    omega
+  have e := ofBytes_size h2
+  simp only [GoString.size] at e
+  rw [e]
+  omega
+
+end Std
+
+end Go2Lean

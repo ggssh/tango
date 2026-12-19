@@ -1,0 +1,353 @@
+package translate
+
+import (
+	"fmt"
+	"go/ast"
+	"go/types"
+	"strings"
+)
+
+// leanType gives the Lean type of a Go type. Go int and uint are 64 bits wide.
+func (t *translator) leanType(ty types.Type, at ast.Node) string {
+	ty = types.Unalias(t.substType(ty))
+	switch ty := ty.(type) {
+	case *types.Basic:
+		switch ty.Kind() {
+		case types.Bool, types.UntypedBool:
+			return "Bool"
+		case types.Int, types.Int64:
+			return "Int64"
+		case types.Int8:
+			return "Int8"
+		case types.Int16:
+			return "Int16"
+		case types.Int32: // also rune
+			return "Int32"
+		case types.Uint, types.Uint64, types.Uintptr:
+			// uintptr is 64 bits, as on the platforms of the releases.
+			return "UInt64"
+		case types.Uint8: // also byte
+			return "UInt8"
+		case types.Uint16:
+			return "UInt16"
+		case types.Uint32:
+			return "UInt32"
+		case types.String:
+			return "GoString"
+		case types.Float64, types.UntypedFloat:
+			return "Float"
+		case types.Float32:
+			return "Float32"
+		}
+		return t.unsupported(at, "type "+ty.String())
+	case *types.TypeParam:
+		return leanName(ty.Obj().Name())
+	case *types.Named:
+		if l, ok := sysType(ty); ok {
+			if isSyncMap(ty) {
+				if t.noAny {
+					// The values of a sync.Map are an any (GoAny), and GoAny has a case for
+					// each struct: the Lean types would be mutually recursive.
+					return t.unsupported(at, "a sync.Map in a struct or in a named type (its values are an any, and the sum type of any has a case for each struct: use a sync.Map variable)")
+				}
+				t.usesAny = true
+			}
+			return l
+		}
+		if _, ok := ty.Underlying().(*types.Struct); ok && ty.Obj().Pkg() == t.pkg {
+			if heapNamed(ty) != nil && t.heapValue == 0 {
+				// A value of a marked type would be a copy of a node: the
+				// model has the node only in the heap (issue #90).
+				return t.heapNeeds(at, "a value of the //lean:heap type "+ty.Obj().Name()+" (use a pointer *"+ty.Obj().Name()+")")
+			}
+			if ty.TypeArgs().Len() == 0 {
+				return t.typeRef(ty.Obj().Name())
+			}
+			if ty.TypeArgs().Len() > 0 {
+				args := []string{t.typeRef(ty.Obj().Name())}
+				for i := 0; i < ty.TypeArgs().Len(); i++ {
+					args = append(args, atom(t.leanType(ty.TypeArgs().At(i), at)))
+				}
+				return "(" + strings.Join(args, " ") + ")"
+			}
+			return leanName(ty.Obj().Name())
+		}
+		if it := t.ifaceOf(ty); it != nil {
+			if t.noAny {
+				return t.unsupported(at, "the interface "+it.Name()+" in a struct or in a named type (the sum type of an interface has a case for each struct)")
+			}
+			return t.typeRef(it.Name())
+		}
+		if plainNamed(ty) {
+			if ty.Obj().Pkg() == t.pkg {
+				return t.typeRef(ty.Obj().Name())
+			}
+			if t.isDep(ty.Obj().Pkg()) {
+				t.useDep(ty.Obj().Pkg())
+				return t.depModule(ty.Obj().Pkg()) + "." + leanName(ty.Obj().Name())
+			}
+		}
+		if _, ok := ty.Underlying().(*types.Struct); ok && t.isDep(ty.Obj().Pkg()) && ty.TypeArgs().Len() == 0 {
+			t.useDep(ty.Obj().Pkg())
+			return t.depModule(ty.Obj().Pkg()) + "." + leanName(ty.Obj().Name())
+		}
+		if isError(ty) {
+			return "(Option Go2Lean.Err)"
+		}
+		if ty.Obj().Pkg() != nil {
+			if l, ok := stdErrTypes[ty.Obj().Pkg().Path()+"."+ty.Obj().Name()]; ok {
+				return l
+			}
+		}
+		return t.unsupportedNamed(at, ty)
+	case *types.Tuple:
+		if ty.Len() == 0 {
+			return "Unit"
+		}
+		parts := make([]string, ty.Len())
+		for i := range parts {
+			parts[i] = t.leanType(ty.At(i).Type(), at)
+		}
+		if len(parts) == 1 {
+			return parts[0]
+		}
+		return "(" + strings.Join(parts, " × ") + ")"
+	case *types.Slice:
+		t.noFuncIn(ty.Elem(), at, "a slice")
+		return "(Slice " + t.leanType(ty.Elem(), at) + ")"
+	case *types.Array:
+		// An array is a value in Go, and so is a Slice in the model.
+		t.noFuncIn(ty.Elem(), at, "an array")
+		return "(Slice " + t.leanType(ty.Elem(), at) + ")"
+	case *types.Map:
+		t.noFuncIn(ty.Elem(), at, "a map")
+		t.noFuncIn(ty.Key(), at, "a map")
+		if isFloat(ty.Key()) {
+			return t.unsupported(at, "a map with float keys (NaN is not equal to itself, so the model of a map cannot look a key up)")
+		}
+		switch ty.Elem().Underlying().(type) {
+		case *types.Slice, *types.Map, *types.Pointer:
+			if isHeapPtr(ty.Elem()) {
+				break // an address of the heap is a value (issue #90)
+			}
+			// m[k] would be a second name for the same memory.
+			return t.unsupportedShared(at, "a map of slices, maps or pointers (shared memory)", RuleUnclassified)
+		}
+		return "(GoMap " + atom(t.leanType(ty.Key(), at)) + " " + atom(t.leanType(ty.Elem(), at)) + ")"
+	case *types.Pointer:
+		if l, ok := sysType(ty); ok {
+			return l // *os.File
+		}
+		if n := heapPtrElem(ty); n != nil {
+			// An address in the store of a marked type (issue #90).
+			if n.Obj().Pkg() != t.pkg {
+				return t.heapNeeds(at, "a pointer to the //lean:heap type "+n.Obj().Name()+" of another package")
+			}
+			return "(Option (Ref " + t.typeRef(n.Obj().Name()) + "))"
+		}
+		// A pointer with one owner (see lean/Go2Lean/Ptr.lean).
+		t.noFuncIn(ty.Elem(), at, "a pointer")
+		return "(Option " + t.leanType(ty.Elem(), at) + ")"
+	case *types.Signature:
+		return t.funcType(ty, at)
+	case *types.Interface:
+		if ty.Empty() {
+			if t.noAny {
+				return t.unsupported(at, "the type any in a struct or in a named type (GoAny has a case for each struct)")
+			}
+			t.usesAny = true
+			return "GoAny"
+		}
+		return t.unsupported(at, "interfaces")
+	case *types.Chan:
+		return t.unsupported(at, "channels")
+	}
+	return t.unsupported(at, "type "+types.TypeString(ty, t.qualifier))
+}
+
+// typeRef gives the Lean name of a type of the package (see qualified). In
+// a structure, a field has the name of a type that a later field can use
+// (`ID ID; Parent ID`), and Lean reads the name as the field; in a method of
+// the structure too.
+func (t *translator) typeRef(name string) string {
+	return t.qualified(name)
+}
+
+// zero gives the Go zero value of a type, as a Lean term.
+func (t *translator) zero(ty types.Type, at ast.Node) string {
+	ty = t.substType(ty)
+	if _, ok := ty.(*types.TypeParam); ok {
+		return "default"
+	}
+	if it := t.ifaceOf(ty); it != nil {
+		return leanName(it.Name()) + ".nil"
+	}
+	if isAny(ty) {
+		t.usesAny = true
+		return "GoAny.nil"
+	}
+	if isError(ty) {
+		return "none"
+	}
+	if z, ok := syncZero(ty); ok {
+		if isSyncMap(ty) {
+			t.usesAny = true
+		}
+		return z
+	}
+	switch u := ty.Underlying().(type) {
+	case *types.Basic:
+		if u.Info()&types.IsBoolean != 0 {
+			return "false"
+		}
+		if u.Info()&types.IsInteger != 0 {
+			return "0"
+		}
+		if u.Info()&types.IsString != 0 {
+			return "default"
+		}
+		if u.Info()&types.IsFloat != 0 {
+			if u.Kind() == types.Float32 {
+				return "(0.0 : Float32)"
+			}
+			return "(0.0 : Float)"
+		}
+	case *types.Map:
+		return "default"
+	case *types.Struct:
+		return "{}"
+	case *types.Slice:
+		return "default"
+	case *types.Pointer:
+		if isSysPtr(ty) {
+			return t.unsupported(at, "the zero value of "+types.TypeString(ty, t.qualifier)+" (nil)")
+		}
+		return "none"
+	case *types.Signature:
+		// A nil function: a call of it panics.
+		n := u.Params().Len()
+		if n == 0 {
+			n = 1
+		}
+		return "(fun" + strings.Repeat(" _", n) + " => throw (.panic \"call of a nil function\"))"
+	case *types.Array:
+		return fmt.Sprintf("Slice.ofList (List.replicate %d %s)", u.Len(), atom(t.zero(u.Elem(), at)))
+	}
+	return t.unsupported(at, "zero value of "+types.TypeString(ty, t.qualifier))
+}
+
+func (t *translator) qualifier(p *types.Package) string {
+	if p == t.pkg {
+		return ""
+	}
+	return p.Name()
+}
+
+func isSigned(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsInteger != 0 && b.Info()&types.IsUnsigned == 0
+}
+
+func isInteger(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsInteger != 0
+}
+
+// isFloat tells if a type is float32 or float64 (or a named type of them).
+func isFloat(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsFloat != 0
+}
+
+func isBool(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsBoolean != 0
+}
+
+// intBits gives the width of a Go integer type.
+func intBits(ty types.Type) int {
+	b, _ := ty.Underlying().(*types.Basic)
+	if b == nil {
+		return 0
+	}
+	switch b.Kind() {
+	case types.Int8, types.Uint8:
+		return 8
+	case types.Int16, types.Uint16:
+		return 16
+	case types.Int32, types.Uint32:
+		return 32
+	case types.Int, types.Int64, types.Uint, types.Uint64, types.Uintptr:
+		return 64
+	}
+	return 0
+}
+
+// leanKeywords are words that a Lean identifier cannot be without «».
+var leanKeywords = map[string]bool{
+	"at": true, "by": true, "do": true, "else": true, "end": true, "fun": true,
+	"have": true, "if": true, "in": true, "let": true, "match": true, "mut": true,
+	"namespace": true, "open": true, "return": true, "show": true, "then": true,
+	"theorem": true, "def": true, "where": true, "with": true, "from": true,
+	"structure": true, "class": true, "instance": true, "import": true,
+	"for": true, "unless": true, "try": true, "catch": true, "finally": true,
+	"break": true, "continue": true, "true": true, "false": true, "variable": true,
+	"universe": true, "section": true, "abbrev": true, "example": true,
+	"inductive": true, "deriving": true, "calc": true, "suffices": true,
+	"obtain": true, "λ": true, "Type": true, "Prop": true, "Sort": true,
+	"local": true, "private": true, "protected": true, "partial": true,
+	"noncomputable": true, "macro": true, "syntax": true, "notation": true,
+	"invariant": true, "decreasing": true, "while": true, "repeat": true,
+	"prefix": true, "infix": true, "infixl": true, "infixr": true, "postfix": true,
+	"result": false,
+}
+
+// leanName makes a Go identifier into a Lean identifier.
+func leanName(s string) string {
+	if leanKeywords[s] {
+		return "«" + s + "»"
+	}
+	return s
+}
+
+// isError tells if a type is the predeclared error interface.
+func isError(ty types.Type) bool {
+	return types.Identical(ty, types.Universe.Lookup("error").Type())
+}
+
+// isString tells if a type is a string type.
+func isString(ty types.Type) bool {
+	b, ok := ty.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+// isMap tells if a type is a map type.
+func isMap(ty types.Type) bool {
+	if ty == nil {
+		return false
+	}
+	_, ok := ty.Underlying().(*types.Map)
+	return ok
+}
+
+// funcType gives the Lean type of a Go function type: a Lean function that
+// can panic. A function with no parameters takes a Unit.
+func (t *translator) funcType(sig *types.Signature, at ast.Node) string {
+	var parts []string
+	for i := 0; i < sig.Params().Len(); i++ {
+		parts = append(parts, t.leanType(sig.Params().At(i).Type(), at))
+	}
+	if len(parts) == 0 {
+		parts = []string{"Unit"}
+	}
+	return "(" + strings.Join(parts, " → ") + " → GoM " + atom(t.leanType(sig.Results(), at)) + ")"
+}
+
+// noFuncIn rejects a function value in a container (a slice, an array, a
+// map or a pointer): the model has function values only as parameters,
+// results, local variables and fields of structs (issue #91).
+func (t *translator) noFuncIn(elem types.Type, at ast.Node, what string) {
+	if _, ok := elem.Underlying().(*types.Signature); ok {
+		t.unsupported(at, "a function value in "+what+" (function values are permitted only as parameters, results, local variables and fields of structs)")
+	}
+}

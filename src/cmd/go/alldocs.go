@@ -33,6 +33,7 @@
 //	version     print Go version
 //	vet         report likely mistakes in packages
 //	bversion    print Bytedance Go version
+//	verify      verify Go code with go2lean and Lean 4
 //
 // Use "go help <command>" for more information about a command.
 //
@@ -3709,4 +3710,112 @@
 //	go bversion
 //
 // BVersion prints the Bytedance Go version.
+//
+// # Verify Go code with go2lean and Lean 4
+//
+// Verify runs go2lean on packages with //lean: contracts.
+//
+// The commands are:
+//
+//	init     initialize the Lean project for the current module
+//	gen      translate Go packages into Lean models
+//	needs    list missing models and unsupported constructs
+//	quick    run needs, differential tests and concurrent exploration
+//	proof    generate models and check Lean proofs and axioms
+//	run-diff compare Go implementations with their Lean models
+//	explore  search concurrent programs for deadlocks
+//	refute   prove that a contract is false for the given input
+//	version  print verifier versions
+//
+// See 'go help verify' and doc/tangoverify.md for details.
+//
+// Usage:
+//
+//	go verify <command> [arguments]
+//
+// The commands are:
+//
+//	init        initialize the Lean project
+//	gen         translate Go into Lean models
+//	needs       list translation blockers
+//	quick       run fast verification checks
+//	proof       check Lean proofs
+//	run-diff    compare Go and Lean behavior
+//	explore     search concurrent systems
+//	refute      prove a contract is false
+//	version     print verifier versions
+//
+// Use "go help verify <command>" for more information about a command.
+//
+// # Initialize the Lean project
+//
+// Usage:
+//
+//	go verify init
+//
+// Init creates lakefile.toml, lean-toolchain and the local Go2Lean library for the current module.
+//
+// # Translate Go into Lean models
+//
+// Usage:
+//
+//	go verify gen [packages]
+//
+// Gen translates the named packages into Lean models and creates missing proof stubs.
+//
+// # List translation blockers
+//
+// Usage:
+//
+//	go verify needs [flags] [packages]
+//
+// Needs lists missing standard-library models and unsupported Go constructs reached by contracts.
+//
+// # Run fast verification checks
+//
+// Usage:
+//
+//	go verify quick [flags] [packages]
+//
+// Quick checks that contracts are translatable, runs differential tests and explores concurrent systems without checking full proofs.
+//
+// # Check Lean proofs
+//
+// Usage:
+//
+//	go verify proof [flags] [packages]
+//
+// Proof generates Lean models, builds all proofs and rejects sorry or unexpected axioms.
+//
+// # Compare Go and Lean behavior
+//
+// Usage:
+//
+//	go verify run-diff [flags] [packages]
+//
+// Run-diff executes Go functions and their Lean models on generated inputs and reports differences.
+//
+// # Search concurrent systems
+//
+// Usage:
+//
+//	go verify explore [packages]
+//
+// Explore performs a bounded search for deadlocks and panics in //lean:system programs.
+//
+// # Prove a contract is false
+//
+// Usage:
+//
+//	go verify refute [flags] pkg.Func [args...]
+//
+// Refute checks a concrete input in Go and the Lean model and proves that the contract is false for it.
+//
+// # Print verifier versions
+//
+// Usage:
+//
+//	go verify version
+//
+// Version prints the go2lean, Lean and platform versions used by go verify.
 package main

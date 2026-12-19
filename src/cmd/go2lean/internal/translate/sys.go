@@ -1,0 +1,635 @@
+package translate
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"strings"
+)
+
+// The output, process and synchronisation functions (lean/Go2Lean/Sys.lean).
+//
+// Output is an effect that a proof does not depend on: the model of a
+// function that writes does nothing. So the call is a statement, and the
+// translator rejects a use of its results (the count and the error). os.Exit
+// and log.Fatal end the program (GoError.exit), which //lean:may_panic
+// permits. os.Getenv, the flag values and time.Now are inputs that the model
+// does not know. sync.Mutex and sync.RWMutex have no state: in code that is
+// not a //lean:system function there is one goroutine.
+
+// sysKind is the kind of a model of Sys.lean.
+type sysKind int
+
+const (
+	sysValue sysKind = iota // the call has results that the model gives
+	sysStmt                 // the call is a statement: the model gives no result
+)
+
+// sysNamed gives the package path and the name of a named type, or of the
+// type that a pointer points to.
+func sysNamed(ty types.Type) (path, name string, ptr bool) {
+	ty = types.Unalias(ty)
+	if p, ok := ty.(*types.Pointer); ok {
+		ty = types.Unalias(p.Elem())
+		ptr = true
+	}
+	n, ok := ty.(*types.Named)
+	if !ok || n.Obj().Pkg() == nil {
+		return "", "", false
+	}
+	return n.Obj().Pkg().Path(), n.Obj().Name(), ptr
+}
+
+// sysType gives the Lean type of a type of sync, io, os or time that the
+// models have, or ok false.
+func sysType(ty types.Type) (string, bool) {
+	path, name, ptr := sysNamed(ty)
+	switch path + "." + name {
+	case "sync.Mutex":
+		if !ptr {
+			return "Go2Lean.Mutex", true
+		}
+	case "sync.RWMutex":
+		if !ptr {
+			return "Go2Lean.RWMutex", true
+		}
+	case "sync/atomic.Int64":
+		if !ptr {
+			return "Int64", true
+		}
+	case "sync/atomic.Int32":
+		if !ptr {
+			return "Int32", true
+		}
+	case "sync/atomic.Uint64":
+		if !ptr {
+			return "UInt64", true
+		}
+	case "sync/atomic.Uint32":
+		if !ptr {
+			return "UInt32", true
+		}
+	case "sync/atomic.Bool":
+		if !ptr {
+			return "Bool", true
+		}
+	case "sync.Map":
+		if !ptr {
+			return "(Go2Lean.SyncMap GoAny)", true
+		}
+	case "regexp.Regexp":
+		if !ptr {
+			return "Go2Lean.Regexp", true
+		}
+	case "net/url.URL":
+		if !ptr {
+			return "Go2Lean.URL", true
+		}
+	case "net/url.Userinfo":
+		if !ptr {
+			return "Go2Lean.Userinfo", true
+		}
+	case "time.Time":
+		if !ptr {
+			return "Go2Lean.Time", true
+		}
+	case "time.Duration":
+		if !ptr {
+			return "Go2Lean.Duration", true
+		}
+	case "time.Month":
+		if !ptr {
+			return "Go2Lean.Month", true
+		}
+	case "time.Weekday":
+		if !ptr {
+			return "Go2Lean.Weekday", true
+		}
+	case "time.Location":
+		if ptr {
+			return "Go2Lean.Location", true
+		}
+	case "strings.Builder":
+		if !ptr {
+			return "Go2Lean.Builder", true
+		}
+	case "bytes.Buffer":
+		if !ptr {
+			return "Go2Lean.Buffer", true
+		}
+	case "strings.Reader", "bytes.Reader":
+		if !ptr {
+			return "Go2Lean.StrReader", true
+		}
+	case "strings.Replacer":
+		if !ptr {
+			return "Go2Lean.Replacer", true
+		}
+	case "io.Writer":
+		if !ptr {
+			return "Go2Lean.Writer", true
+		}
+	case "io.Reader":
+		if !ptr {
+			return "Go2Lean.Reader", true
+		}
+	case "os.File":
+		if ptr {
+			return "Go2Lean.File", true
+		}
+	case "log.Logger":
+		if ptr {
+			return "Go2Lean.Logger", true
+		}
+	case "sync.Once":
+		if !ptr {
+			return "Go2Lean.Once", true
+		}
+	case "io/fs.FileInfo":
+		if !ptr {
+			return "Go2Lean.FileInfo", true
+		}
+	}
+	return "", false
+}
+
+// isSysPtr tells if a type is *os.File, which the model has as a value that
+// is never nil.
+func isSysPtr(ty types.Type) bool {
+	if _, ok := ty.Underlying().(*types.Pointer); !ok {
+		return false
+	}
+	_, ok := sysType(ty)
+	return ok
+}
+
+// sysVar translates os.Stdin, os.Stdout and os.Stderr.
+func (t *translator) sysVar(e *ast.SelectorExpr) (string, bool) {
+	if _, isSel := t.info.Selections[e]; isSel {
+		return "", false
+	}
+	obj, ok := t.info.Uses[e.Sel].(*types.Var)
+	if ok && obj.Pkg() != nil && obj.Pkg().Path() == "time" {
+		switch obj.Name() {
+		case "UTC":
+			return "Go2Lean.Location.utc", true
+		case "Local":
+			return "Go2Lean.Location.localZone", true
+		}
+		return "", false
+	}
+	if !ok || obj.Pkg() == nil || obj.Pkg().Path() != "os" {
+		return "", false
+	}
+	switch obj.Name() {
+	case "Stdin", "Stdout", "Stderr":
+		return "Go2Lean.File." + strings.ToLower(obj.Name()), true
+	case "Args":
+		return "Go2Lean.osArgs", true
+	}
+	return "", false
+}
+
+// asSink translates a value as an io.Writer ("Writer") or an io.Reader
+// ("Reader"): an io.Writer, or the *os.File of os.Stdout and os.Stderr.
+func (f *funcCtx) asSink(e ast.Expr, kind string) string {
+	t := f.t
+	if isNil(t.info, e) {
+		return t.unsupported(e, "nil as an io."+kind+" (the model has no nil io."+kind+")")
+	}
+	ty := t.info.Types[e].Type
+	path, name, ptr := sysNamed(ty)
+	switch {
+	case path == "io" && name == kind && !ptr:
+		return f.value(e)
+	case path == "os" && name == "File" && ptr:
+		return "(Go2Lean.File." + strings.ToLower(kind) + " " + atom(f.value(e)) + ")"
+	}
+	if kind == "Reader" && t.freshReader(e) {
+		// A new reader that nothing else has: no other code can see what is read, and the
+		// model does not know the bytes.
+		return "(Go2Lean.readerOf " + atom(f.value(e)) + ")"
+	}
+	if typ, _, ok := stateNamed(ty); ok {
+		if kind == "Reader" && (typ == "Buffer" || typ == "StrReader") {
+			return t.unsupported(e, "a bytes.Buffer, strings.Reader or bytes.Reader that has a name, as an io.Reader (a read changes it, and the model cannot give the change back through an interface: use a new reader, such as strings.NewReader(s), or the argument of io.ReadAll or io.Copy, or read it with its own methods)")
+		}
+		return t.unsupported(e, "a strings.Builder or a bytes.Buffer as an io."+kind+" (only as the first argument of fmt.Fprint, Fprintln and Fprintf: the effect of another call on the buffer would be lost)")
+	}
+	return t.unsupported(e, "a value of the type "+types.TypeString(ty, t.qualifier)+" as an io."+kind+" (only os.Stdout, os.Stderr, os.Stdin and an io."+kind+" parameter)")
+}
+
+// sinkType gives "Writer" or "Reader" if a type is io.Writer or io.Reader.
+func sinkType(ty types.Type) string {
+	path, name, ptr := sysNamed(ty)
+	if path == "io" && !ptr && (name == "Writer" || name == "Reader") {
+		return name
+	}
+	return ""
+}
+
+// sysOutArgs translates the arguments of a function that writes. The text is
+// not in the model, so an argument of any type that the translator knows is
+// permitted; it is still evaluated, because it can panic.
+func (f *funcCtx) sysOutArgs(args []ast.Expr) string {
+	t := f.t
+	var out []string
+	for _, a := range args {
+		if isNil(t.info, a) {
+			out = append(out, "fmtOpaque ()")
+			continue
+		}
+		at := types.Default(t.info.Types[a].Type)
+		if !isError(at) && t.errTypeOf(at) != nil {
+			at = types.Universe.Lookup("error").Type()
+		}
+		if isError(at) {
+			out = append(out, "fmtErrArg "+atom(f.valueAs(a, at)))
+			continue
+		}
+		if b, ok := types.Unalias(at).(*types.Basic); ok && (isInteger(b) || isString(b) || isBool(b) || isFloat(b)) {
+			out = append(out, "fmtArg \""+types.Typ[b.Kind()].Name()+"\" "+f.fmtValue(a, at))
+			continue
+		}
+		out = append(out, "fmtOpaque "+atom(f.value(a)))
+	}
+	return "[" + strings.Join(out, ", ") + "]"
+}
+
+// sysCall translates a call of a model of Sys.lean to a GoM term (a GoIO
+// term for an input: see inputs.go), or gives ok false if c is not a call
+// of one.
+func (f *funcCtx) sysCall(c *ast.CallExpr) (term string, kind sysKind, ok bool) {
+	term, kind, ok = f.sysCallTerm(c)
+	if ok && f.t.inputCall(c) {
+		f.needIO(c)
+	}
+	return term, kind, ok
+}
+
+func (f *funcCtx) sysCallTerm(c *ast.CallExpr) (term string, kind sysKind, ok bool) {
+	t := f.t
+	if t.stateOpOf(c) != nil {
+		return "", 0, false // a buffer or a builder: state.go
+	}
+	fn := t.callee(c)
+	if fn == nil || fn.Pkg() == nil {
+		return "", 0, false
+	}
+	sig := fn.Type().(*types.Signature)
+	path := fn.Pkg().Path()
+	name := fn.Name()
+	if sig.Recv() == nil {
+		switch path + "." + name {
+		case "fmt.Print", "fmt.Println", "fmt.Printf", "fmt.Fprint", "fmt.Fprintln", "fmt.Fprintf",
+			"log.Print", "log.Println", "log.Printf", "log.Fatal", "log.Fatalln", "log.Fatalf",
+			"log.Panic", "log.Panicln", "log.Panicf":
+			return f.outputCall(c, path, name), sysStmt, true
+		case "log.SetFlags", "log.SetPrefix":
+			return "Std.log" + name + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+		case "log.SetOutput":
+			return "Std.logSetOutput " + atom(f.asSink(c.Args[0], "Writer")), sysStmt, true
+		case "log.New":
+			return "Std.logNew " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], sig.Params().At(1).Type())) +
+				" " + atom(f.valueAs(c.Args[2], sig.Params().At(2).Type())), sysValue, true
+		case "log.Default":
+			return "Std.logDefault", sysValue, true
+		case "io.WriteString":
+			return "Std.writerWriteString " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.valueAs(c.Args[1], types.Typ[types.String])), sysStmt, true
+		case "io.ReadAll":
+			if t.freshReader(c.Args[0]) {
+				if _, typ, _, ok := t.concreteReader(c.Args[0]); ok {
+					return "Std." + strings.ToLower(typ[:1]) + typ[1:] + "ReadAllFresh " + atom(f.value(c.Args[0])), sysValue, true
+				}
+			}
+			return "Std.ioReadAll " + atom(f.asSink(c.Args[0], "Reader")), sysValue, true
+		case "os.Open", "os.Create", "os.ReadFile", "os.Stat", "os.Remove":
+			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os.OpenFile":
+			f.constArgs(c, 1, 2)
+			return "Std.osOpenFile " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os.Mkdir", "os.MkdirAll":
+			f.constArgs(c, 1)
+			return "Std.os" + name + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysValue, true
+		case "os.WriteFile":
+			f.constArgs(c, 2)
+			return "Std.osWriteFile " + atom(f.valueAs(c.Args[0], types.Typ[types.String])) + " " + atom(f.valueAs(c.Args[1], sig.Params().At(1).Type())), sysValue, true
+		case "os.Getwd", "os.Environ", "flag.Args", "flag.NArg":
+			if name == "Environ" {
+				f.envRead(c)
+			}
+			return "Std." + strings.ToLower(path) + name, sysValue, true
+		case "flag.Arg":
+			return "Std.flagArg " + atom(f.valueAs(c.Args[0], types.Typ[types.Int])), sysValue, true
+		case "os.LookupEnv":
+			f.envRead(c)
+			return "Std.osLookupEnv " + atom(f.value(c.Args[0])), sysValue, true
+		case "os.Setenv", "os.Unsetenv":
+			f.envSet = true
+			s := "Std.os" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "os.Exit":
+			return "Std.osExit " + atom(f.valueAs(c.Args[0], types.Typ[types.Int])), sysStmt, true
+		case "os.Getenv":
+			f.envRead(c)
+			return "Std.osGetenv " + atom(f.value(c.Args[0])), sysValue, true
+		case "io.Copy":
+			return "Std.ioCopy " + atom(f.asSink(c.Args[0], "Writer")) + " " + atom(f.asSink(c.Args[1], "Reader")), sysStmt, true
+		case "flag.Parse":
+			return "Std.flagParse", sysStmt, true
+		case "flag.String", "flag.Int", "flag.Bool", "flag.Duration":
+			s := "Std.flag" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "time.Now":
+			return "Std.timeNow", sysValue, true
+		case "time.Date":
+			s := "Std.timeDateNew"
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "time.Parse", "time.ParseDuration":
+			s := "Std.time" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "net/url.Parse", "net/url.QueryEscape", "net/url.PathEscape", "net/url.QueryUnescape",
+			"net/url.PathUnescape", "net/url.User", "net/url.UserPassword":
+			s := "Std.url" + name
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "regexp.Compile", "regexp.MustCompile", "regexp.MatchString", "regexp.QuoteMeta":
+			f.t.checkRegexpPattern(c.Args[0])
+			fn := name
+			if name == "MatchString" {
+				fn = "MatchStringPat"
+			}
+			s := "Std.regexp" + fn
+			for i, a := range c.Args {
+				s += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return s, sysValue, true
+		case "time.Since", "time.Until":
+			return "Std.time" + name + " " + atom(f.value(c.Args[0])), sysValue, true
+		case "time.Sleep":
+			return "Std.timeSleep " + atom(f.value(c.Args[0])), sysStmt, true
+		case "time.Unix", "time.UnixMilli", "time.UnixMicro":
+			term := "Std.timeFrom" + name
+			for i, a := range c.Args {
+				term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+			}
+			return term, sysValue, true
+		}
+		return "", 0, false
+	}
+	sel, isSel := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !isSel {
+		return "", 0, false
+	}
+	rpath, rname, _ := sysNamed(sig.Recv().Type())
+	switch rpath + "." + rname + "." + name {
+	case "io.Writer.Write", "os.File.Write":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted Write method"), sysStmt, true
+		}
+		return "Std.writerWrite " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+	case "os.File.Close", "os.File.Sync":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		return "Std.file" + name + " " + atom(f.asFile(sel.X)), sysValue, true
+	case "os.File.WriteString", "io.StringWriter.WriteString":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted WriteString method"), sysStmt, true
+		}
+		return "Std.writerWriteString " + atom(f.asSink(sel.X, "Writer")) + " " + atom(f.valueAs(c.Args[0], types.Typ[types.String])), sysStmt, true
+	case "io/fs.FileInfo.Name", "io/fs.FileInfo.Size", "io/fs.FileInfo.IsDir":
+		return "Std.fileInfo" + name + " " + atom(f.value(sel.X)), sysValue, true
+	case "log.Logger.Print", "log.Logger.Println", "log.Logger.Printf", "log.Logger.Fatal", "log.Logger.Fatalln",
+		"log.Logger.Fatalf", "log.Logger.Panic", "log.Logger.Panicln", "log.Logger.Panicf":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysStmt, true
+		}
+		return f.loggerCall(c, sel, name), sysStmt, true
+	case "log.Logger.SetFlags", "log.Logger.SetPrefix":
+		return "Std.logger" + name + " " + atom(f.value(sel.X)) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysStmt, true
+	case "log.Logger.SetOutput":
+		return "Std.loggerSetOutput " + atom(f.value(sel.X)) + " " + atom(f.asSink(c.Args[0], "Writer")), sysStmt, true
+	case "time.Time.String":
+		// UTC fixes the zone and strips the monotonic clock reading in Go.
+		if utc, ok := ast.Unparen(sel.X).(*ast.CallExpr); ok {
+			if fn := t.callee(utc); fn != nil && fn.Name() == "UTC" {
+				if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+					path, name, _ := sysNamed(recv.Type())
+					if path == "time" && name == "Time" {
+						return "Std.timeString " + atom(f.valueRecv(sel)), sysValue, true
+					}
+				}
+			}
+		}
+		return t.unsupported(c, "time.Time.String requires t.UTC().String()"), sysValue, true
+	case "time.Duration.Nanoseconds", "time.Duration.Microseconds", "time.Duration.Milliseconds",
+		"time.Duration.Seconds", "time.Duration.Minutes", "time.Duration.Hours", "time.Duration.Abs",
+		"time.Duration.Truncate", "time.Duration.String", "time.Duration.Round",
+		"time.Month.String", "time.Weekday.String",
+		"time.Time.Year", "time.Time.Month", "time.Time.Day", "time.Time.Hour", "time.Time.Minute", "time.Time.Second",
+		"time.Time.Nanosecond", "time.Time.Weekday", "time.Time.YearDay", "time.Time.Date", "time.Time.Clock",
+		"time.Time.AddDate", "time.Time.Truncate", "time.Time.Round", "time.Time.UTC", "time.Time.Local", "time.Time.In",
+		"time.Time.Compare", "time.Time.Format",
+		"time.Time.Sub", "time.Time.Add", "time.Time.Before", "time.Time.After", "time.Time.Equal",
+		"time.Time.IsZero", "time.Time.Unix", "time.Time.UnixMilli", "time.Time.UnixMicro", "time.Time.UnixNano":
+		if s := t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		term := "Std." + strings.ToLower(rname) + name + " " + atom(f.valueRecv(sel))
+		for i, a := range c.Args {
+			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+		}
+		return term, sysValue, true
+	case "net/url.URL.Redacted", "net/url.URL.String", "net/url.URL.Hostname", "net/url.URL.Port", "net/url.URL.EscapedPath", "net/url.URL.IsAbs":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		if name == "Redacted" {
+			// A nil *URL returns "". Go takes the address of a URL value.
+			recv := f.value(sel.X)
+			if !t.isPointer(sel.X) {
+				recv = "some " + atom(recv)
+			}
+			return "Std.urlRedacted " + atom(recv), sysValue, true
+		}
+		return "Std.url" + name + " " + atom(f.valueRecv(sel)), sysValue, true
+	case "regexp.Regexp.Match", "regexp.Regexp.MatchString", "regexp.Regexp.FindString", "regexp.Regexp.FindIndex", "regexp.Regexp.FindStringIndex",
+		"regexp.Regexp.FindStringSubmatch", "regexp.Regexp.FindStringSubmatchIndex", "regexp.Regexp.FindAllString", "regexp.Regexp.Split",
+		"regexp.Regexp.ReplaceAllString", "regexp.Regexp.ReplaceAllLiteralString", "regexp.Regexp.NumSubexp", "regexp.Regexp.String":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		// Keep the pointer: Split with a zero limit accepts a nil receiver.
+		term := "Std.regexp" + name + " " + atom(f.value(sel.X))
+		for i, a := range c.Args {
+			term += " " + atom(f.valueAs(a, sig.Params().At(i).Type()))
+		}
+		return term, sysValue, true
+	case "strings.Replacer.Replace":
+		if _, isPtr := t.info.Types[sel.X].Type.Underlying().(*types.Pointer); !isPtr {
+			return t.unsupported(c, "Replace on a strings.Replacer that is not a pointer (strings.NewReplacer gives a *strings.Replacer)"), sysValue, true
+		}
+		// The receiver is a pointer: the model panics if it is nil.
+		return "Std.replacerReplace " + atom(f.value(sel.X)) + " " + atom(f.valueAs(c.Args[0], sig.Params().At(0).Type())), sysValue, true
+	case "net/url.Userinfo.Username", "net/url.Userinfo.Password", "net/url.Userinfo.String":
+		if sl := t.info.Selections[sel]; sl != nil && len(sl.Index()) > 1 {
+			return t.unsupported(c, "a promoted "+name+" method"), sysValue, true
+		}
+		fn := name
+		if name == "String" {
+			fn = "UserinfoString"
+		}
+		// The receiver is a pointer: Username and Password accept nil.
+		return "Std.url" + fn + " " + atom(f.value(sel.X)), sysValue, true
+	case "sync.Mutex.Lock", "sync.Mutex.Unlock", "sync.RWMutex.Lock", "sync.RWMutex.Unlock", "sync.RWMutex.RLock", "sync.RWMutex.RUnlock":
+		recv, ok := f.mutexRecv(sel)
+		if !ok {
+			return t.unsupported(c, "a promoted "+name+" method (an embedded mutex)"), sysStmt, true
+		}
+		if place, _ := t.lockHavoc(c); place != nil {
+			// The struct that holds the mutex is new after the lock (issue
+			// #147): an in-out call of the place (inoutArgs), in GoIO.
+			fn := "Std.lockShared"
+			if t.isPointer(place) {
+				fn = "Std.lockSharedPtr"
+			}
+			return fn + " " + atom(recv) + " " + atom(f.value(place)), sysValue, true
+		}
+		f.lockGuard(c)
+		return mutexFunc(rname, name) + " " + atom(recv), sysStmt, true
+	}
+	return "", 0, false
+}
+
+// valueRecv translates the receiver of a method with a value receiver: the
+// value, or the value that a pointer points to.
+func (f *funcCtx) valueRecv(sel *ast.SelectorExpr) string {
+	x := f.value(sel.X)
+	if _, isPtr := f.t.info.Types[sel.X].Type.Underlying().(*types.Pointer); isPtr {
+		x = f.deref(x)
+	}
+	return x
+}
+
+// mutexFunc gives the Lean model of a method of a mutex.
+func mutexFunc(typ, method string) string {
+	if typ == "Mutex" {
+		return "Std.mutex" + method
+	}
+	return "Std.rw" + method
+}
+
+// mutexRecv translates the receiver of a method of a mutex: the mutex, or a
+// pointer to it. A promoted method (an embedded mutex) is not permitted.
+func (f *funcCtx) mutexRecv(sel *ast.SelectorExpr) (string, bool) {
+	if s := f.t.info.Selections[sel]; s != nil && len(s.Index()) > 1 {
+		return "", false
+	}
+	x := f.value(sel.X)
+	if _, isPtr := f.t.info.Types[sel.X].Type.Underlying().(*types.Pointer); isPtr {
+		x = f.deref(x)
+	}
+	return x, true
+}
+
+// asFile translates the receiver of a method of *os.File.
+func (f *funcCtx) asFile(e ast.Expr) string {
+	return f.value(e)
+}
+
+// constArgs records an error for an argument from index i that is not a
+// constant: the flags and the permissions of a file are not in the model, so
+// only a constant is permitted (it cannot panic).
+func (f *funcCtx) constArgs(c *ast.CallExpr, from ...int) {
+	for _, i := range from {
+		if i < len(c.Args) && f.t.info.Types[c.Args[i]].Value == nil {
+			f.t.unsupported(c.Args[i], "an argument of "+f.t.callName(c)+" that is not a constant (the model does not have the flags and the permissions of a file)")
+		}
+	}
+}
+
+// envRead records an error for a read of the environment after a call of
+// os.Setenv or os.Unsetenv in the same function: the model has no state for
+// the environment, so it would give the old value.
+func (f *funcCtx) envRead(c *ast.CallExpr) {
+	if f.envSet {
+		f.t.unsupported(c, f.t.callName(c)+" after os.Setenv or os.Unsetenv in the same function (the model has no state for the environment, so it would give the old value)")
+	}
+}
+
+// loggerCall translates a method of *log.Logger that writes.
+func (f *funcCtx) loggerCall(c *ast.CallExpr, sel *ast.SelectorExpr, name string) string {
+	return f.outputTerm(c, "Std.logger"+name+" "+atom(f.value(sel.X)), name, c.Args)
+}
+
+// callName gives the name of the function that c calls, such as "fmt.Fprintf".
+func (t *translator) callName(c *ast.CallExpr) string {
+	if fn := t.callee(c); fn != nil && fn.Pkg() != nil {
+		return fn.Pkg().Name() + "." + fn.Name()
+	}
+	return "this call"
+}
+
+// outputCall translates a call of fmt.Print, fmt.Fprint and the log
+// functions: the writer, the format and the arguments.
+func (f *funcCtx) outputCall(c *ast.CallExpr, path, name string) string {
+	args := c.Args
+	s := "Std." + path + name
+	if strings.HasPrefix(name, "F") && path == "fmt" {
+		s += " " + atom(f.asSink(args[0], "Writer"))
+		args = args[1:]
+	}
+	return f.outputTerm(c, s, name, args)
+}
+
+// outputTerm adds the format and the arguments of a call that writes to s.
+func (f *funcCtx) outputTerm(c *ast.CallExpr, s, name string, args []ast.Expr) string {
+	if strings.HasSuffix(name, "f") {
+		s += " " + atom(f.valueAs(args[0], types.Typ[types.String]))
+		args = args[1:]
+	}
+	if c.Ellipsis.IsValid() {
+		// fmt.Fprint(w, a...): the slice is one opaque argument; the text
+		// is not in the model.
+		last := args[len(args)-1]
+		list := f.sysOutArgs(args[:len(args)-1])
+		return s + " (" + list + " ++ [fmtOpaque " + atom(f.value(last)) + "])"
+	}
+	return s + " " + f.sysOutArgs(args)
+}
+
+// blankCall gives the call of `_, _ = f(…)` where f is a function that
+// writes: the results are dropped.
+func (f *funcCtx) blankCall(s *ast.AssignStmt) (*ast.CallExpr, bool) {
+	if s.Tok != token.ASSIGN || len(s.Rhs) != 1 {
+		return nil, false
+	}
+	for _, l := range s.Lhs {
+		if id, ok := l.(*ast.Ident); !ok || id.Name != "_" {
+			return nil, false
+		}
+	}
+	call, ok := ast.Unparen(s.Rhs[0]).(*ast.CallExpr)
+	if !ok {
+		return nil, false
+	}
+	if _, kind, ok := f.sysCall(call); !ok || kind != sysStmt {
+		return nil, false
+	}
+	return call, true
+}

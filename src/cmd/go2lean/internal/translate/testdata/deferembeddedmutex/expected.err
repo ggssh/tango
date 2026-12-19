@@ -1,0 +1,8 @@
+input.go:5:6: unsupported: embedded field Mutex of type sync.Mutex in struct cache
+    give the field a name, for example `mutex sync.Mutex`, and go through it where the code uses its promoted methods or fields (`c.mutex.Lock()` for `c.Lock()`)
+input.go:10:5: unsupported: package-level variables that a function changes, or with no value or a call in the value
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/61
+input.go:13:2: unsupported: a promoted Lock method (an embedded mutex)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:14:8: unsupported: a promoted Unlock method (an embedded mutex)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

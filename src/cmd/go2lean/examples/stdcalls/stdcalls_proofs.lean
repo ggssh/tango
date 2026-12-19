@@ -1,0 +1,215 @@
+/-
+Proofs of the contracts in Stdcalls.
+
+go2lean made this file. `go2lean gen` adds a proof for each new
+function; it does not change the proofs that are here.
+-/
+import examples.stdcalls.stdcalls_gen
+
+open Go2Lean Std.WP
+
+namespace examples.stdcalls
+
+theorem FirstRune.correct : FirstRune.spec := by
+  intro s
+  go_verify [FirstRune]
+go_spec FirstRune.correct
+
+theorem FirstRuneOf.correct : FirstRuneOf.spec := by
+  intro p
+  go_verify [FirstRuneOf]
+go_spec FirstRuneOf.correct
+
+theorem LastRune.correct : LastRune.spec := by
+  intro s
+  go_verify [LastRune]
+go_spec LastRune.correct
+
+theorem LastRuneOf.correct : LastRuneOf.spec := by
+  intro p
+  go_verify [LastRuneOf]
+go_spec LastRuneOf.correct
+
+theorem Runes.correct : Runes.spec := by
+  intro s
+  go_verify [Runes]
+go_spec Runes.correct
+
+theorem RunesOf.correct : RunesOf.spec := by
+  intro p
+  go_verify [RunesOf]
+go_spec RunesOf.correct
+
+theorem Width.correct : Width.spec := by
+  intro r
+  go_verify [Width]
+go_spec Width.correct
+
+theorem Encode.correct : Encode.spec := by
+  intro r
+  go_verify [Encode]
+go_spec Encode.correct
+
+theorem AppendTwo.correct : AppendTwo.spec := by
+  intro r
+  go_verify [AppendTwo]
+go_spec AppendTwo.correct
+
+theorem IsValid.correct : IsValid.spec := by
+  intro s p
+  go_verify [IsValid]
+go_spec IsValid.correct
+
+theorem IsValidRune.correct : IsValidRune.spec := by
+  intro r
+  go_verify [IsValidRune]
+go_spec IsValidRune.correct
+
+theorem Starts.correct : Starts.spec := by
+  intro b p s
+  go_verify [Starts]
+go_spec Starts.correct
+
+theorem BitLen.correct : BitLen.spec := by
+  intro x
+  go_verify [BitLen]
+go_spec BitLen.correct
+
+theorem Widths.correct : Widths.spec := by
+  intro x
+  go_verify [Widths]
+go_spec Widths.correct
+
+theorem Zeros.correct : Zeros.spec := by
+  intro x y
+  go_verify [Zeros]
+go_spec Zeros.correct
+
+theorem TrailingZerosOf.correct : TrailingZerosOf.spec := by
+  intro x
+  go_verify [TrailingZerosOf]
+go_spec TrailingZerosOf.correct
+
+theorem Ones.correct : Ones.spec := by
+  intro x y
+  go_verify [Ones]
+go_spec Ones.correct
+
+theorem Rotate.correct : Rotate.spec := by
+  intro x y k
+  go_verify [Rotate]
+go_spec Rotate.correct
+
+theorem AddCarry.correct : AddCarry.spec := by
+  intro x y c
+  go_verify [AddCarry]
+go_spec AddCarry.correct
+
+theorem SubBorrow.correct : SubBorrow.spec := by
+  intro x y
+  go_verify [SubBorrow]
+go_spec SubBorrow.correct
+
+theorem MulFull.correct : MulFull.spec := by
+  intro x y
+  go_verify [MulFull]
+go_spec MulFull.correct
+
+theorem CleanPath.correct : CleanPath.spec := by
+  intro p
+  vcgen [CleanPath]
+  go_norm
+  have := Path.clean_size p
+  simp only [GoString.size] at this
+  omega
+go_spec CleanPath.correct
+
+theorem JoinTwo.correct : JoinTwo.spec := by
+  intro a b
+  vcgen [JoinTwo]
+  go_norm
+  have := Path.join_size [a, b]
+  simp [Slice.ofList, GoString.size] at this ⊢
+  omega
+go_spec JoinTwo.correct
+
+theorem JoinAll.correct : JoinAll.spec := by
+  intro parts
+  go_verify [JoinAll]
+go_spec JoinAll.correct
+
+theorem SplitPath.correct : SplitPath.spec := by
+  intro p
+  vcgen [SplitPath]
+  go_norm
+  have := Path.split_size p
+  rw [← ‹(_, _) = Path.split p›] at this
+  simp only [GoString.size] at this
+  omega
+go_spec SplitPath.correct
+
+theorem BaseDir.correct : BaseDir.spec := by
+  intro p
+  vcgen [BaseDir]
+  go_norm
+  have := Path.base_size p
+  have := Path.dir_size p
+  simp only [GoString.size, Int.toNat_zero] at *
+  exact ⟨⟨by omega, by omega⟩, Path.isAbs_iff_int p⟩
+go_spec BaseDir.correct
+
+theorem Extension.correct : Extension.spec := by
+  intro p
+  vcgen [Extension]
+  go_norm
+  rcases Path.ext_spec p with h | h
+  · left; simp only [GoString.size] at h; omega
+  · right; simp [h]; rfl
+go_spec Extension.correct
+
+theorem Absolute.correct : Absolute.spec := by
+  intro p
+  vcgen [Absolute]
+  go_norm
+  rename_i b hb
+  subst hb
+  simp only [Int.toNat_zero]
+  exact Path.isAbs_iff_int p
+go_spec Absolute.correct
+
+theorem IsIdentStart.correct : IsIdentStart.spec := by
+  intro r
+  go_verify [IsIdentStart]
+go_spec IsIdentStart.correct
+
+theorem IsDecimal.correct : IsDecimal.spec := by
+  intro r
+  go_verify [IsDecimal]
+go_spec IsDecimal.correct
+
+theorem IsBlank.correct : IsBlank.spec := by
+  intro r
+  go_verify [IsBlank]
+go_spec IsBlank.correct
+
+theorem Upper.correct : Upper.spec := by
+  intro r
+  go_verify [Upper]
+go_spec Upper.correct
+
+theorem Lower.correct : Lower.spec := by
+  intro r
+  go_verify [Lower]
+go_spec Lower.correct
+
+theorem Title.correct : Title.spec := by
+  intro r
+  go_verify [Title]
+go_spec Title.correct
+
+theorem Kind.correct : Kind.spec := by
+  intro r
+  go_verify [Kind]
+go_spec Kind.correct
+
+end examples.stdcalls

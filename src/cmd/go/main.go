@@ -50,6 +50,7 @@ import (
 	"cmd/internal/telemetry/counter"
 
 	"cmd/go/internal/byted/bversion"
+	"cmd/go/internal/byted/verify"
 )
 
 func init() {
@@ -95,6 +96,7 @@ func init() {
 		modget.HelpVCS,
 
 		bversion.CmdBVersion,
+		verify.CmdVerify,
 	}
 }
 

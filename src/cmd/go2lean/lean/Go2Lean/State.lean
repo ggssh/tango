@@ -1,0 +1,1038 @@
+/-
+Models of the types with state: `strings.Builder` and `bytes.Buffer` (issue #60).
+
+A `Builder` and a `Buffer` hold the bytes written so far (`data`). A method
+that writes gives the new value after its results, as a function that writes
+a slice parameter does: `b.WriteString(s)` is `(n, err, b') ← Std.builderWriteString b s`
+and the caller takes `b'` back. For a `*strings.Builder` or a `*bytes.Buffer`
+(`Option Builder`, a pointer with one owner, see `Ptr.lean`) the `P` models do
+the same through the pointer, and panic if it is nil.
+
+| Go | Model |
+|---|---|
+| `b.WriteString(s)`, `b.WriteByte(c)`, `b.WriteRune(r)`, `b.Write(p)` of a `strings.Builder` | `Std.builderWriteString`, `builderWriteByte`, `builderWriteRune`, `builderWrite` |
+| `b.Reset()`, `b.Grow(n)`, `b.String()`, `b.Len()` of a `strings.Builder` | `Std.builderReset`, `builderGrow`, `builderString`, `builderLen` |
+| `b.WriteString(s)`, `b.WriteByte(c)`, `b.WriteRune(r)`, `b.Write(p)` of a `bytes.Buffer` | `Std.bufferWriteString`, `bufferWriteByte`, `bufferWriteRune`, `bufferWrite` |
+| `b.Reset()`, `b.String()`, `b.Len()`, `b.Bytes()` of a `bytes.Buffer` | `Std.bufferReset`, `bufferString`, `bufferLen`, `bufferBytes` |
+| `fmt.Fprint(&b, args...)`, `fmt.Fprintln`, `fmt.Fprintf` with a `*strings.Builder` or a `*bytes.Buffer` | `Std.builderFprintf`, `bufferFprintf` and the others: the text is `sprintfText format args` |
+
+The error of each write method is always nil in Go (for `bytes.Buffer`, the
+method panics with `ErrTooLarge` if the buffer is too large, and the model
+panics when the length gets to 2^63, as `append` does).
+
+`Bytes()` shares memory with the buffer in Go; the model gives a copy, so the
+translator permits it only where no write can be seen through the copy (the
+rules of a slice expression, see `docs/subset.md`).
+
+A `Buffer` holds the unread bytes, so a read removes bytes from the front and
+needs no read offset: `Len`, `Bytes` and `String` give the unread part, as Go
+does. The reads (`Read`, `ReadByte`, `ReadRune`, `ReadBytes`, `ReadString`,
+`Next`, `Truncate`, `WriteTo`) and `io.ReadAll(&b)` give the new buffer after
+their results (and `Read` the new `p` last). A `StrReader` is a `strings.Reader`
+or a `bytes.Reader`; `strings.NewReader(s)` gives a pointer to one.
+
+| Go | Model |
+|---|---|
+| `b.Read(p)`, `b.ReadByte()`, `b.ReadRune()` of a `bytes.Buffer` | `Std.bufferRead`, `bufferReadByte`, `bufferReadRune` |
+| `b.ReadBytes(d)`, `b.ReadString(d)`, `b.Next(n)`, `b.Truncate(n)` | `Std.bufferReadBytes`, `bufferReadString`, `bufferNext`, `bufferTruncate` |
+| `b.WriteTo(w)`, `io.ReadAll(&b)` | `Std.bufferWriteTo`, `bufferReadAll` |
+| `bytes.NewBuffer(buf)` | `Std.bytesNewBuffer` |
+| `strings.NewReader(s)`, `bytes.NewReader(b)` | `Std.stringsNewReader`, `bytesNewReader` |
+| `r.Read(p)`, `r.ReadByte()`, `r.ReadRune()`, `r.Len()`, `r.Size()` of a `strings.Reader` | `Std.strReaderRead`, `strReaderReadByte`, `strReaderReadRune`, `strReaderLen`, `strReaderSize` |
+-/
+import Go2Lean.Sys
+import Go2Lean.Ptr
+import Go2Lean.Bytes
+import Go2Lean.Errors
+
+open Std.WP
+
+namespace Go2Lean
+
+/-- A `strings.Builder`: the bytes written so far. -/
+structure Builder where
+  data : Slice UInt8 := default
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A `bytes.Buffer`: the unread bytes. -/
+structure Buffer where
+  data : Slice UInt8 := default
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A `strings.Reader` or a `bytes.Reader`: the unread bytes and the size of the whole text. -/
+structure StrReader where
+  data : Slice UInt8 := default
+  size : Int64 := 0
+  deriving DecidableEq, Repr, Inhabited
+
+instance : GoShow StrReader := ⟨fun _ => "{}"⟩
+@[simp, go_simp] theorem none_ne_errorsSentinel (id : String) (msg : GoString) :
+    (none : Option Err) ≠ errorsSentinel id msg := fun h => absurd h.symm (by simp)
+
+/-- A new reader that nothing else has, as an `io.Reader`: the model does not know the bytes
+that a read gives (see `Reader`), and no other code can see the reader, so the loss of its
+state is not seen. -/
+def readerOf {α : Type} (_ : α) : Reader := default
+
+instance : GoShow Builder := ⟨fun _ => "{}"⟩
+instance : GoShow Buffer := ⟨fun _ => "{}"⟩
+
+namespace Slice
+
+/-- The bytes of `p` from index `n`. -/
+def dropN (p : Slice UInt8) (n : Nat) : Slice UInt8 :=
+  ⟨p.data.extract n p.data.size, by have := p.size_lt; simp [Array.size_extract]; omega⟩
+
+/-- The first `n` bytes of `p`. -/
+def takeN (p : Slice UInt8) (n : Nat) : Slice UInt8 :=
+  ⟨p.data.extract 0 n, by have := p.size_lt; simp [Array.size_extract]; omega⟩
+
+/-- `p` with its first `n` bytes taken from `src`. -/
+def overwrite (p src : Slice UInt8) (n : Nat) : Slice UInt8 :=
+  ⟨p.data.mapIdx (fun i b => if i < n then src.data.getD i 0 else b), by rw [Array.size_mapIdx]; exact p.size_lt⟩
+
+@[simp] theorem dropN_size (p : Slice UInt8) (n : Nat) : (dropN p n).size = p.size - n := by
+  simp [dropN, Slice.size, Array.size_extract]
+@[simp] theorem takeN_size (p : Slice UInt8) (n : Nat) : (takeN p n).size = min n p.size := by
+  simp [takeN, Slice.size, Array.size_extract]
+@[simp] theorem overwrite_size (p src : Slice UInt8) (n : Nat) : (overwrite p src n).size = p.size := by
+  simp [overwrite, Slice.size]
+theorem overwrite_lt (p src : Slice UInt8) (n i : Nat) (h : i < n) (h2 : i < p.size) (hs : n ≤ src.size) :
+    (overwrite p src n).data[i]? = src.data[i]? := by
+  have h3 : i < p.data.size := h2
+  simp [overwrite, h3, h]
+  have h4 : i < src.data.size := by have : n ≤ src.data.size := hs; omega
+  simp [h4]
+theorem overwrite_ge (p src : Slice UInt8) (n i : Nat) (h : n ≤ i) :
+    (overwrite p src n).data[i]? = p.data[i]? := by
+  have : ¬ i < n := by omega
+  simp [overwrite, this]
+
+/-- The bytes of `a` and then the bytes of `b`. The model panics at 2^63, as
+`append` does. -/
+def concat (a b : Slice UInt8) : GoM (Slice UInt8) :=
+  if h : a.size + b.size < 2 ^ 63 then pure ⟨a.data ++ b.data, by simpa using h⟩
+  else throw (.panic "out of memory")
+
+@[spec] theorem concat_spec (a b : Slice UInt8) :
+    ⦃ a.size + b.size < 2 ^ 63 ⦄ concat a b
+    ⦃ fun r => r.data = a.data ++ b.data ∧ r.size = a.size + b.size ⦄ := by
+  vcgen [concat]
+  all_goals first
+    | contradiction
+    | (simp; done)
+
+end Slice
+
+namespace GoString
+
+theorem decodeAt_width (b : Array UInt8) (i : Nat) (h : i < b.size) :
+    1 ≤ (decodeAt b i).2 ∧ (decodeAt b i).2 ≤ 4 ∧ i + (decodeAt b i).2 ≤ b.size := by
+  unfold decodeAt
+  simp only []
+  repeat' split
+  all_goals first
+    | (simp; omega; done)
+    | (simp_all; omega; done)
+    | (simp_all [Bool.and_eq_true, decide_eq_true_eq]; omega; done)
+    | (simp only [beq_iff_eq] at *; omega; done)
+    | skip
+end GoString
+
+namespace Std
+
+/-! ## strings.Builder -/
+
+/-- Go `b.WriteString(s)`. -/
+def builderWriteString (b : Builder) (s : GoString) : GoM (Int64 × Option Err × Builder) := do
+  let d ← Slice.concat b.data (GoString.toSlice s)
+  return (s.len, none, { data := d })
+
+@[spec] theorem builderWriteString_spec (b : Builder) (s : GoString) :
+    ⦃ b.data.size + s.size < 2 ^ 63 ⦄ builderWriteString b s
+    ⦃ fun (n, e, b') => n.toInt = s.size ∧ e = none ∧ b'.data.data = b.data.data ++ s.data ∧
+        b'.data.size = b.data.size + s.size ⦄ := by
+  vcgen [builderWriteString]
+  all_goals first
+    | contradiction
+    | (simp_all [GoString.toSlice]; done)
+
+/-- Go `b.WriteByte(c)`. -/
+def builderWriteByte (b : Builder) (c : UInt8) : GoM (Option Err × Builder) := do
+  let d ← b.data.push c
+  return (none, { data := d })
+
+@[spec] theorem builderWriteByte_spec (b : Builder) (c : UInt8) :
+    ⦃ b.data.size + 1 < 2 ^ 63 ⦄ builderWriteByte b c
+    ⦃ fun (e, b') => e = none ∧ b'.data.data = b.data.data.push c ∧
+        b'.data.size = b.data.size + 1 ⦄ := by
+  vcgen [builderWriteByte, Slice.push]
+  all_goals first
+    | contradiction
+    | (simp_all; done)
+
+/-- Go `b.WriteRune(r)`: the UTF-8 encoding of `r`. -/
+def builderWriteRune (b : Builder) (r : Int32) : GoM (Int64 × Option Err × Builder) := do
+  let s := GoString.ofRune r
+  let d ← Slice.concat b.data (GoString.toSlice s)
+  return (s.len, none, { data := d })
+
+@[spec] theorem builderWriteRune_spec (b : Builder) (r : Int32) :
+    ⦃ b.data.size + 4 < 2 ^ 63 ⦄ builderWriteRune b r
+    ⦃ fun (n, e, b') => n.toInt = (GoString.ofRune r).size ∧ e = none ∧
+        b'.data.data = b.data.data ++ (GoString.ofRune r).data ∧
+        b'.data.size = b.data.size + (GoString.ofRune r).size ∧
+        1 ≤ n.toInt ∧ n.toInt ≤ 4 ∧ b.data.size + 1 ≤ b'.data.size ∧ b'.data.size ≤ b.data.size + 4 ⦄ := by
+  have := GoString.ofRune_size r
+  simp only [GoString.size] at this
+  vcgen [builderWriteRune]
+  all_goals first
+    | contradiction
+    | (simp only [GoString.data_toSlice]; omega; done)
+    | (simp_all [GoString.toSlice]; simp only [GoString.size]; omega)
+
+/-- Go `b.Write(p)`. -/
+def builderWrite (b : Builder) (p : Slice UInt8) : GoM (Int64 × Option Err × Builder) := do
+  let d ← Slice.concat b.data p
+  return (p.len, none, { data := d })
+
+@[spec] theorem builderWrite_spec (b : Builder) (p : Slice UInt8) :
+    ⦃ b.data.size + p.size < 2 ^ 63 ⦄ builderWrite b p
+    ⦃ fun (n, e, b') => n.toInt = p.size ∧ e = none ∧ b'.data.data = b.data.data ++ p.data ∧
+        b'.data.size = b.data.size + p.size ⦄ := by
+  vcgen [builderWrite]
+  all_goals first
+    | contradiction
+    | (simp_all; done)
+
+/-- Go `b.Reset()`. -/
+def builderReset (_b : Builder) : GoM Builder := pure {}
+
+@[spec] theorem builderReset_spec (b : Builder) :
+    ⦃ True ⦄ builderReset b ⦃ fun b' => b'.data.size = 0 ⦄ := by
+  vcgen [builderReset]
+  rfl
+
+/-- The most that `Grow` can reserve: Go panics, or runs out of memory, for a
+request of 1 TiB or more. -/
+def growLimit : Int64 := 1099511627776
+
+@[simp, go_simp] theorem growLimit_toInt : growLimit.toInt = 1099511627776 := by decide
+
+/-- Go `b.Grow(n)`: it panics if `n` is negative, or too large to allocate. It does
+not change the bytes. -/
+def builderGrow (b : Builder) (n : Int64) : GoM Builder :=
+  if n < 0 then throw (.panic "strings.Builder.Grow: negative count")
+  else if growLimit ≤ n then throw (.panic "out of memory")
+  else pure b
+
+@[spec] theorem builderGrow_spec (b : Builder) (n : Int64) :
+    ⦃ 0 ≤ n.toInt ∧ n.toInt < 1099511627776 ⦄ builderGrow b n ⦃ fun b' => b' = b ⦄ := by
+  vcgen [builderGrow, growLimit]
+  all_goals first
+    | rfl
+    | (simp_all [Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le]; omega)
+
+/-- Go `b.String()`. -/
+def builderString (b : Builder) : GoString := GoString.ofSlice b.data
+
+@[simp, go_simp] theorem builderString_data (b : Builder) : (builderString b).data = b.data.data := rfl
+@[simp, go_simp] theorem builderString_size (b : Builder) : (builderString b).size = b.data.size := rfl
+
+/-- Go `b.Len()`. -/
+def builderLen (b : Builder) : Int64 := b.data.len
+
+@[simp, go_simp] theorem builderLen_toInt (b : Builder) : (builderLen b).toInt = b.data.size :=
+  Slice.toInt_len b.data
+
+/-! ## bytes.Buffer -/
+
+/-- Go `b.WriteString(s)`. -/
+def bufferWriteString (b : Buffer) (s : GoString) : GoM (Int64 × Option Err × Buffer) := do
+  let d ← Slice.concat b.data (GoString.toSlice s)
+  return (s.len, none, { data := d })
+
+@[spec] theorem bufferWriteString_spec (b : Buffer) (s : GoString) :
+    ⦃ b.data.size + s.size < 2 ^ 63 ⦄ bufferWriteString b s
+    ⦃ fun (n, e, b') => n.toInt = s.size ∧ e = none ∧ b'.data.data = b.data.data ++ s.data ∧
+        b'.data.size = b.data.size + s.size ⦄ := by
+  vcgen [bufferWriteString]
+  all_goals first
+    | contradiction
+    | (simp_all [GoString.toSlice]; done)
+
+/-- Go `b.WriteByte(c)`. -/
+def bufferWriteByte (b : Buffer) (c : UInt8) : GoM (Option Err × Buffer) := do
+  let d ← b.data.push c
+  return (none, { data := d })
+
+@[spec] theorem bufferWriteByte_spec (b : Buffer) (c : UInt8) :
+    ⦃ b.data.size + 1 < 2 ^ 63 ⦄ bufferWriteByte b c
+    ⦃ fun (e, b') => e = none ∧ b'.data.data = b.data.data.push c ∧
+        b'.data.size = b.data.size + 1 ⦄ := by
+  vcgen [bufferWriteByte, Slice.push]
+  all_goals first
+    | contradiction
+    | (simp_all; done)
+
+/-- Go `b.WriteRune(r)`. -/
+def bufferWriteRune (b : Buffer) (r : Int32) : GoM (Int64 × Option Err × Buffer) := do
+  let s := GoString.ofRune r
+  let d ← Slice.concat b.data (GoString.toSlice s)
+  return (s.len, none, { data := d })
+
+@[spec] theorem bufferWriteRune_spec (b : Buffer) (r : Int32) :
+    ⦃ b.data.size + 4 < 2 ^ 63 ⦄ bufferWriteRune b r
+    ⦃ fun (n, e, b') => n.toInt = (GoString.ofRune r).size ∧ e = none ∧
+        b'.data.data = b.data.data ++ (GoString.ofRune r).data ∧
+        b'.data.size = b.data.size + (GoString.ofRune r).size ∧
+        1 ≤ n.toInt ∧ n.toInt ≤ 4 ∧ b.data.size + 1 ≤ b'.data.size ∧ b'.data.size ≤ b.data.size + 4 ⦄ := by
+  have := GoString.ofRune_size r
+  simp only [GoString.size] at this
+  vcgen [bufferWriteRune]
+  all_goals first
+    | contradiction
+    | (simp only [GoString.data_toSlice]; omega; done)
+    | (simp_all [GoString.toSlice]; simp only [GoString.size]; omega)
+
+/-- Go `b.Write(p)`. -/
+def bufferWrite (b : Buffer) (p : Slice UInt8) : GoM (Int64 × Option Err × Buffer) := do
+  let d ← Slice.concat b.data p
+  return (p.len, none, { data := d })
+
+@[spec] theorem bufferWrite_spec (b : Buffer) (p : Slice UInt8) :
+    ⦃ b.data.size + p.size < 2 ^ 63 ⦄ bufferWrite b p
+    ⦃ fun (n, e, b') => n.toInt = p.size ∧ e = none ∧ b'.data.data = b.data.data ++ p.data ∧
+        b'.data.size = b.data.size + p.size ⦄ := by
+  vcgen [bufferWrite]
+  all_goals first
+    | contradiction
+    | (simp_all; done)
+
+/-- Go `b.Reset()`. -/
+def bufferReset (_b : Buffer) : GoM Buffer := pure {}
+
+@[spec] theorem bufferReset_spec (b : Buffer) :
+    ⦃ True ⦄ bufferReset b ⦃ fun b' => b'.data.size = 0 ⦄ := by
+  vcgen [bufferReset]
+  rfl
+
+/-- Go `b.Grow(n)`: it panics if `n` is negative, or too large to allocate. -/
+def bufferGrow (b : Buffer) (n : Int64) : GoM Buffer :=
+  if n < 0 then throw (.panic "bytes.Buffer.Grow: negative count")
+  else if growLimit ≤ n then throw (.panic "out of memory")
+  else pure b
+
+@[spec] theorem bufferGrow_spec (b : Buffer) (n : Int64) :
+    ⦃ 0 ≤ n.toInt ∧ n.toInt < 1099511627776 ⦄ bufferGrow b n ⦃ fun b' => b' = b ⦄ := by
+  vcgen [bufferGrow, growLimit]
+  all_goals first
+    | rfl
+    | (simp_all [Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le]; omega)
+
+/-- Go `b.String()`. -/
+def bufferString (b : Buffer) : GoString := GoString.ofSlice b.data
+
+@[simp, go_simp] theorem bufferString_data (b : Buffer) : (bufferString b).data = b.data.data := rfl
+@[simp, go_simp] theorem bufferString_size (b : Buffer) : (bufferString b).size = b.data.size := rfl
+
+/-- Go `b.String()` on a `*bytes.Buffer`: a nil pointer gives `"<nil>"`. -/
+def bufferStringP (p : Option Buffer) : GoString :=
+  match p with
+  | some b => bufferString b
+  | none => GoString.ofString "<nil>"
+
+@[simp, go_simp] theorem bufferStringP_some (b : Buffer) : bufferStringP (some b) = bufferString b := rfl
+
+/-- Go `b.Len()`. -/
+def bufferLen (b : Buffer) : Int64 := b.data.len
+
+@[simp, go_simp] theorem bufferLen_toInt (b : Buffer) : (bufferLen b).toInt = b.data.size :=
+  Slice.toInt_len b.data
+
+/-- Go `b.Bytes()`. In Go the result shares memory with the buffer; the model
+gives a copy (see above). -/
+def bufferBytes (b : Buffer) : Slice UInt8 := b.data
+
+@[simp, go_simp] theorem bufferBytes_data (b : Buffer) : (bufferBytes b).data = b.data.data := rfl
+@[simp, go_simp] theorem bufferBytes_size (b : Buffer) : (bufferBytes b).size = b.data.size := rfl
+
+/-! ## Through a pointer
+
+Each model takes an `Option` and panics if it is nil, as Ptr.modify does. -/
+
+@[spec] def builderWriteStringP (p : Option Builder) (s : GoString) :
+    GoM (Int64 × Option Err × Option Builder) := do
+  let b ← Ptr.get p
+  let r ← builderWriteString b s
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def builderWriteByteP (p : Option Builder) (c : UInt8) : GoM (Option Err × Option Builder) := do
+  let b ← Ptr.get p
+  let r ← builderWriteByte b c
+  return (r.1, some r.2)
+
+@[spec] def builderWriteRuneP (p : Option Builder) (c : Int32) :
+    GoM (Int64 × Option Err × Option Builder) := do
+  let b ← Ptr.get p
+  let r ← builderWriteRune b c
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def builderWriteP (p : Option Builder) (s : Slice UInt8) :
+    GoM (Int64 × Option Err × Option Builder) := do
+  let b ← Ptr.get p
+  let r ← builderWrite b s
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def builderResetP (p : Option Builder) : GoM (Option Builder) := do
+  let b ← Ptr.get p
+  return some (← builderReset b)
+
+@[spec] def builderGrowP (p : Option Builder) (n : Int64) : GoM (Option Builder) := do
+  let b ← Ptr.get p
+  return some (← builderGrow b n)
+
+@[spec] def bufferWriteStringP (p : Option Buffer) (s : GoString) :
+    GoM (Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferWriteString b s
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferWriteByteP (p : Option Buffer) (c : UInt8) : GoM (Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferWriteByte b c
+  return (r.1, some r.2)
+
+@[spec] def bufferWriteRuneP (p : Option Buffer) (c : Int32) :
+    GoM (Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferWriteRune b c
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferWriteP (p : Option Buffer) (s : Slice UInt8) :
+    GoM (Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferWrite b s
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferGrowP (p : Option Buffer) (n : Int64) : GoM (Option Buffer) := do
+  let b ← Ptr.get p
+  return some (← bufferGrow b n)
+
+@[spec] def bufferResetP (p : Option Buffer) : GoM (Option Buffer) := do
+  let b ← Ptr.get p
+  return some (← bufferReset b)
+
+/-! ## Output to a builder or a buffer
+
+The text of the call is `sprintfText` of the format and the arguments, as for
+`fmt.Sprintf`, so a proof knows that the bytes of `fmt.Sprintf` are
+written, and which bytes where the model knows the text. The results are the count and a nil error, as Go gives for these
+writers. -/
+
+/-- The bytes of `s` written to a builder: the same as `builderWriteString`, but
+it does not panic when the length gets to 2^63. The text of a print function
+can be one that the model does not know (`opaque`), so a proof cannot always
+show that it is short; no machine has the 2^63 bytes that a longer text
+needs, so in that case the model keeps the builder as it is. -/
+def builderPrintText (b : Builder) (s : GoString) : GoM (Int64 × Option Err × Builder) :=
+  if h : b.data.size + s.size < 2 ^ 63 then
+    pure (s.len, none, { data := ⟨b.data.data ++ s.data, by simpa using h⟩ })
+  else pure (s.len, none, b)
+
+/-- As `builderPrintText`, for a buffer. -/
+def bufferPrintText (b : Buffer) (s : GoString) : GoM (Int64 × Option Err × Buffer) :=
+  if h : b.data.size + s.size < 2 ^ 63 then
+    pure (s.len, none, { data := ⟨b.data.data ++ s.data, by simpa using h⟩ })
+  else pure (s.len, none, b)
+
+@[spec] theorem builderPrintText_spec (b : Builder) (s : GoString) :
+    ⦃ True ⦄ builderPrintText b s
+    ⦃ fun (n, e, b') => n.toInt = s.size ∧ e = none ∧
+        (b.data.size + s.size < 2 ^ 63 → b'.data.data = b.data.data ++ s.data) ⦄ := by
+  vcgen [builderPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+@[spec] theorem bufferPrintText_spec (b : Buffer) (s : GoString) :
+    ⦃ True ⦄ bufferPrintText b s
+    ⦃ fun (n, e, b') => n.toInt = s.size ∧ e = none ∧
+        (b.data.size + s.size < 2 ^ 63 → b'.data.data = b.data.data ++ s.data) ⦄ := by
+  vcgen [bufferPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+/-- Go `fmt.Fprintf(&b, format, args...)`. -/
+def builderFprintf (b : Builder) (format : GoString) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Builder) := builderPrintText b (sprintfText format args)
+
+/-- Go `fmt.Fprint(&b, args...)`. -/
+def builderFprint (b : Builder) (args : List FmtArg) : GoM (Int64 × Option Err × Builder) :=
+  builderPrintText b (sprintText args)
+
+/-- Go `fmt.Fprintln(&b, args...)`. -/
+def builderFprintln (b : Builder) (args : List FmtArg) : GoM (Int64 × Option Err × Builder) :=
+  builderPrintText b (sprintlnText args)
+
+/-- Go `fmt.Fprintf(&b, format, args...)`. -/
+def bufferFprintf (b : Buffer) (format : GoString) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Buffer) := bufferPrintText b (sprintfText format args)
+
+/-- Go `fmt.Fprint(&b, args...)`. -/
+def bufferFprint (b : Buffer) (args : List FmtArg) : GoM (Int64 × Option Err × Buffer) :=
+  bufferPrintText b (sprintText args)
+
+/-- Go `fmt.Fprintln(&b, args...)`. -/
+def bufferFprintln (b : Buffer) (args : List FmtArg) : GoM (Int64 × Option Err × Buffer) :=
+  bufferPrintText b (sprintlnText args)
+
+@[spec] theorem builderFprintf_spec (b : Builder) (format : GoString) (args : List FmtArg) :
+    ⦃ True ⦄ builderFprintf b format args
+    ⦃ fun (n, e, b') => n.toInt = (sprintfText format args).size ∧ e = none ∧
+        (b.data.size + (sprintfText format args).size < 2 ^ 63 → b'.data.data = b.data.data ++ (sprintfText format args).data) ⦄ := by
+  vcgen [builderFprintf, builderPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+@[spec] theorem builderFprint_spec (b : Builder) (args : List FmtArg) :
+    ⦃ True ⦄ builderFprint b args
+    ⦃ fun (n, e, b') => n.toInt = (sprintText args).size ∧ e = none ∧
+        (b.data.size + (sprintText args).size < 2 ^ 63 → b'.data.data = b.data.data ++ (sprintText args).data) ⦄ := by
+  vcgen [builderFprint, builderPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+@[spec] theorem builderFprintln_spec (b : Builder) (args : List FmtArg) :
+    ⦃ True ⦄ builderFprintln b args
+    ⦃ fun (n, e, b') => n.toInt = (sprintlnText args).size ∧ e = none ∧
+        (b.data.size + (sprintlnText args).size < 2 ^ 63 → b'.data.data = b.data.data ++ (sprintlnText args).data) ⦄ := by
+  vcgen [builderFprintln, builderPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+@[spec] theorem bufferFprintf_spec (b : Buffer) (format : GoString) (args : List FmtArg) :
+    ⦃ True ⦄ bufferFprintf b format args
+    ⦃ fun (n, e, b') => n.toInt = (sprintfText format args).size ∧ e = none ∧
+        (b.data.size + (sprintfText format args).size < 2 ^ 63 → b'.data.data = b.data.data ++ (sprintfText format args).data) ⦄ := by
+  vcgen [bufferFprintf, bufferPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+@[spec] theorem bufferFprint_spec (b : Buffer) (args : List FmtArg) :
+    ⦃ True ⦄ bufferFprint b args
+    ⦃ fun (n, e, b') => n.toInt = (sprintText args).size ∧ e = none ∧
+        (b.data.size + (sprintText args).size < 2 ^ 63 → b'.data.data = b.data.data ++ (sprintText args).data) ⦄ := by
+  vcgen [bufferFprint, bufferPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+@[spec] theorem bufferFprintln_spec (b : Buffer) (args : List FmtArg) :
+    ⦃ True ⦄ bufferFprintln b args
+    ⦃ fun (n, e, b') => n.toInt = (sprintlnText args).size ∧ e = none ∧
+        (b.data.size + (sprintlnText args).size < 2 ^ 63 → b'.data.data = b.data.data ++ (sprintlnText args).data) ⦄ := by
+  vcgen [bufferFprintln, bufferPrintText]
+  all_goals first
+    | (simp_all; done)
+    | (exact ⟨by simp [GoString.size], fun h' => absurd h' ‹_›⟩)
+
+@[spec] def builderFprintfP (p : Option Builder) (format : GoString) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Option Builder) := do
+  let b ← Ptr.get p
+  let r ← builderFprintf b format args
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def builderFprintP (p : Option Builder) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Option Builder) := do
+  let b ← Ptr.get p
+  let r ← builderFprint b args
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def builderFprintlnP (p : Option Builder) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Option Builder) := do
+  let b ← Ptr.get p
+  let r ← builderFprintln b args
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferFprintfP (p : Option Buffer) (format : GoString) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferFprintf b format args
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferFprintP (p : Option Buffer) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferFprint b args
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferFprintlnP (p : Option Buffer) (args : List FmtArg) :
+    GoM (Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferFprintln b args
+  return (r.1, r.2.1, some r.2.2)
+
+/-- Go `bytes.NewBufferString(s)`. -/
+def bytesNewBufferString (s : GoString) : GoM (Option Buffer) := pure (some { data := GoString.toSlice s })
+
+@[spec] theorem bytesNewBufferString_spec (s : GoString) :
+    ⦃ True ⦄ bytesNewBufferString s ⦃ fun r => ∃ b, r = some b ∧ b.data.data = s.data ⦄ := by
+  vcgen [bytesNewBufferString]
+  exact ⟨_, rfl, rfl⟩
+
+theorem toInt_ofNat_lt (n : Nat) (h : n < 2 ^ 63) : (Int64.ofNat n).toInt = n := by
+  simp only [Int64.toInt_ofNat', Int64.size]
+  exact Int.bmod_eq_of_le (by omega) (by omega)
+
+/-! ## Reading from a bytes.Buffer
+
+A `Buffer` holds the unread bytes, so a read removes bytes from the front, and `Len`,
+`Bytes` and `String` already give the unread part, as Go does. A method that reads gives
+the new buffer after its results, and `Read` gives the new `p` last. -/
+
+/-- Go `b.Read(p)`: copies up to `len(p)` unread bytes into `p`. An empty buffer gives
+`io.EOF`, unless `p` is empty. The results are the count, the error, the new buffer and
+the new `p`. -/
+def bufferRead (b : Buffer) (p : Slice UInt8) : GoM (Int64 × Option Err × Buffer × Slice UInt8) :=
+  if b.data.size = 0 then pure (0, if p.size = 0 then none else Io.eof, {}, p)
+  else
+    let n := min p.size b.data.size
+    pure (Int64.ofNat n, none, { data := b.data.dropN n }, p.overwrite b.data n)
+
+@[spec] theorem bufferRead_spec (b : Buffer) (p : Slice UInt8) :
+    ⦃ True ⦄ bufferRead b p
+    ⦃ fun (n, e, b', p') => n.toInt = ((min p.size b.data.size : Nat) : Int) ∧ p'.size = p.size ∧
+        (∀ i : Nat, i < min p.size b.data.size → p'.data[i]? = b.data.data[i]?) ∧
+        (∀ i : Nat, min p.size b.data.size ≤ i → p'.data[i]? = p.data[i]?) ∧
+        b'.data.data = b.data.data.extract (min p.size b.data.size) b.data.size ∧
+        b'.data.size = b.data.size - min p.size b.data.size ∧
+        (b.data.size = 0 → e = (if p.size = 0 then none else Io.eof)) ∧ (0 < b.data.size → e = none) ⦄ := by
+  have hs := p.size_lt
+  have hb := b.data.size_lt
+  vcgen [bufferRead]
+  · rename_i h
+    have hm : min p.data.size b.data.data.size = 0 := by omega
+    have he : b.data.data = #[] := Array.eq_empty_of_size_eq_zero h
+    simp [he]
+  · rename_i h
+    have hm : (Int64.ofNat (min p.data.size b.data.data.size)).toInt = ((min p.data.size b.data.data.size : Nat) : Int) :=
+      toInt_ofNat_lt _ (by omega)
+    refine ⟨hm, by simp, ?_, ?_, rfl, ?_, ?_, ?_⟩
+    · intro i hi
+      exact Slice.overwrite_lt p b.data _ i hi (by simp only [Slice.size]; omega) (by simp only [Slice.size]; omega)
+    · intro i hi
+      exact Slice.overwrite_ge p b.data _ i hi
+    · simp [Slice.dropN]
+    · intro h0; omega
+    · intro _; rfl
+
+/-- Go `b.ReadByte()`. -/
+def bufferReadByte (b : Buffer) : GoM (UInt8 × Option Err × Buffer) :=
+  if b.data.size = 0 then pure (0, Io.eof, {})
+  else pure (b.data.data.getD 0 0, none, { data := b.data.dropN 1 })
+
+@[spec] theorem bufferReadByte_spec (b : Buffer) :
+    ⦃ True ⦄ bufferReadByte b
+    ⦃ fun (c, e, b') => (b.data.size = 0 → e = Io.eof ∧ b'.data.size = 0) ∧
+        (0 < b.data.size → e = none ∧ b.data.data[0]? = some c ∧
+          b'.data.data = b.data.data.extract 1 b.data.size ∧ b'.data.size = b.data.size - 1) ⦄ := by
+  vcgen [bufferReadByte]
+  · rename_i h
+    exact ⟨by simp, fun h' => by omega⟩
+  · rename_i h
+    refine ⟨fun h0 => absurd h0 h, fun _ => ⟨rfl, ?_, rfl, ?_⟩⟩
+    · have : 0 < b.data.data.size := by omega
+      simp only [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem this, Option.getD_some]
+    · simp [Slice.dropN]
+
+/-- Go `b.ReadRune()`: the rune, its size in bytes, the error and the new buffer. -/
+def bufferReadRune (b : Buffer) : GoM (Int32 × Int64 × Option Err × Buffer) :=
+  if b.data.size = 0 then pure (0, 0, Io.eof, {})
+  else
+    let d := GoString.decodeAt b.data.data 0
+    pure (d.1, Int64.ofNat d.2, none, { data := b.data.dropN d.2 })
+
+@[spec] theorem bufferReadRune_spec (b : Buffer) :
+    ⦃ True ⦄ bufferReadRune b
+    ⦃ fun (_, n, e, b') => (b.data.size = 0 → e = Io.eof ∧ n.toInt = 0 ∧ b'.data.size = 0) ∧
+        (0 < b.data.size → e = none ∧ 1 ≤ n.toInt ∧ n.toInt ≤ 4 ∧ n.toInt ≤ b.data.size ∧
+          b'.data.size = b.data.size - n.toInt ∧
+          b'.data.data = b.data.data.extract (GoString.decodeAt b.data.data 0).2 b.data.size) ⦄ := by
+  vcgen [bufferReadRune]
+  · rename_i h
+    have he := Array.eq_empty_of_size_eq_zero h
+    refine ⟨fun _ => ⟨rfl, rfl, by simp [he]⟩, fun h' => by omega⟩
+  · rename_i h
+    have hw := GoString.decodeAt_width b.data.data 0 (by omega)
+    have hn : (Int64.ofNat (GoString.decodeAt b.data.data 0).2).toInt = ((GoString.decodeAt b.data.data 0).2 : Int) :=
+      toInt_ofNat_lt _ (by omega)
+    refine ⟨fun h0 => absurd h0 h, fun _ => ⟨rfl, ?_, ?_, ?_, ?_, ?_⟩⟩
+    all_goals first
+      | (rw [hn]; omega; done)
+      | (simp [Slice.dropN]; rw [hn]; omega; done)
+      | (simp [Slice.dropN]; done)
+      | (rw [hn]; simp [Slice.dropN]; omega; done)
+      | (rw [hn]; simp [Slice.dropN]; exact Int.ofNat_sub (by omega); done)
+      | (rw [hn]; simp [Slice.dropN, Nat.cast_sub hw.2.2]; done)
+
+/-- Go `b.Next(n)`: the next `n` unread bytes, or all of them. It panics if `n` is negative. -/
+def bufferNext (b : Buffer) (n : Int64) : GoM (Slice UInt8 × Buffer) :=
+  if n < 0 then throw (.panic "bytes.Buffer.Next: negative count")
+  else
+    let k := min n.toInt.toNat b.data.size
+    pure (b.data.takeN k, { data := b.data.dropN k })
+
+@[spec] theorem bufferNext_spec (b : Buffer) (n : Int64) :
+    ⦃ 0 ≤ n.toInt ⦄ bufferNext b n
+    ⦃ fun (r, b') => r.size = min n.toInt.toNat b.data.size ∧
+        r.data = b.data.data.extract 0 (min n.toInt.toNat b.data.size) ∧
+        b'.data.data = b.data.data.extract (min n.toInt.toNat b.data.size) b.data.size ∧
+        b'.data.size = b.data.size - min n.toInt.toNat b.data.size ⦄ := by
+  vcgen [bufferNext]
+  · rename_i h
+    simp [Int64.lt_iff_toInt_lt] at h
+    omega
+  · simp [Slice.takeN, Slice.dropN, Slice.size, Array.size_extract]
+
+/-- Go `b.ReadBytes(delim)`: the bytes up to and with the first `delim`, and an error
+(`io.EOF`) if there is no `delim`; then it gives all the unread bytes. -/
+def bufferReadBytes (b : Buffer) (delim : UInt8) : GoM (Slice UInt8 × Option Err × Buffer) :=
+  let i := Bytes.indexByte b.data delim
+  if i < 0 then pure (b.data, Io.eof, {})
+  else pure (b.data.takeN (i.toInt.toNat + 1), none, { data := b.data.dropN (i.toInt.toNat + 1) })
+
+@[spec] theorem bufferReadBytes_spec (b : Buffer) (delim : UInt8) :
+    ⦃ True ⦄ bufferReadBytes b delim
+    ⦃ fun (r, e, b') =>
+        let i := (Bytes.indexByte b.data delim).toInt
+        (0 ≤ i → e = none ∧ r.data = b.data.data.extract 0 (i.toNat + 1) ∧
+          b'.data.data = b.data.data.extract (i.toNat + 1) b.data.size ∧ i < b.data.size) ∧
+        (i < 0 → e = Io.eof ∧ r = b.data ∧ b'.data.size = 0) ⦄ := by
+  have h1 := Strings.indexByteGo_spec (Bytes.str b.data) delim
+  vcgen [bufferReadBytes]
+  · rename_i h
+    have hi : (Bytes.indexByte b.data delim).toInt < 0 := by simpa [Int64.lt_iff_toInt_lt] using h
+    exact ⟨fun h0 => by omega, fun _ => ⟨rfl, rfl, by simp⟩⟩
+  · rename_i h
+    have hi : 0 ≤ (Bytes.indexByte b.data delim).toInt := by simp [Int64.lt_iff_toInt_lt] at h; omega
+    have h2 := (h1.2 hi).1
+    refine ⟨fun _ => ⟨rfl, rfl, rfl, ?_⟩, fun h0 => by omega⟩
+    exact h2
+
+/-- Go `b.ReadString(delim)`. -/
+def bufferReadString (b : Buffer) (delim : UInt8) : GoM (GoString × Option Err × Buffer) :=
+  let i := Bytes.indexByte b.data delim
+  if i < 0 then pure (GoString.ofSlice b.data, Io.eof, {})
+  else pure (GoString.ofSlice (b.data.takeN (i.toInt.toNat + 1)), none,
+    { data := b.data.dropN (i.toInt.toNat + 1) })
+
+@[spec] theorem bufferReadString_spec (b : Buffer) (delim : UInt8) :
+    ⦃ True ⦄ bufferReadString b delim
+    ⦃ fun (r, e, b') =>
+        let i := (Bytes.indexByte b.data delim).toInt
+        (0 ≤ i → e = none ∧ r.data = b.data.data.extract 0 (i.toNat + 1) ∧
+          b'.data.data = b.data.data.extract (i.toNat + 1) b.data.size ∧ i < b.data.size) ∧
+        (i < 0 → e = Io.eof ∧ r.data = b.data.data ∧ b'.data.size = 0) ⦄ := by
+  have h1 := Strings.indexByteGo_spec (Bytes.str b.data) delim
+  vcgen [bufferReadString]
+  · rename_i h
+    have hi : (Bytes.indexByte b.data delim).toInt < 0 := by simpa [Int64.lt_iff_toInt_lt] using h
+    exact ⟨fun h0 => by omega, fun _ => ⟨rfl, rfl, by simp⟩⟩
+  · rename_i h
+    have hi : 0 ≤ (Bytes.indexByte b.data delim).toInt := by simp [Int64.lt_iff_toInt_lt] at h; omega
+    have h2 := (h1.2 hi).1
+    refine ⟨fun _ => ⟨rfl, rfl, rfl, ?_⟩, fun h0 => by omega⟩
+    exact h2
+
+/-- Go `b.Truncate(n)`: keeps the first `n` unread bytes. It panics if `n` is negative or
+more than `b.Len()`. -/
+def bufferTruncate (b : Buffer) (n : Int64) : GoM Buffer :=
+  if n < 0 ∨ b.data.len < n then throw (.panic "bytes.Buffer: truncation out of range")
+  else pure { data := b.data.takeN n.toInt.toNat }
+
+@[spec] theorem bufferTruncate_spec (b : Buffer) (n : Int64) :
+    ⦃ 0 ≤ n.toInt ∧ n.toInt ≤ b.data.size ⦄ bufferTruncate b n
+    ⦃ fun b' => b'.data.size = n.toInt ∧ b'.data.data = b.data.data.extract 0 n.toInt.toNat ⦄ := by
+  vcgen [bufferTruncate]
+  · rename_i hp h
+    have hp : 0 ≤ n.toInt ∧ n.toInt ≤ (b.data.data.size : Int) := hp
+    exfalso
+    rcases h with h | h <;> simp [Int64.lt_iff_toInt_lt, Slice.size_eq] at h <;> omega
+  · rename_i hp h
+    have hp : 0 ≤ n.toInt ∧ n.toInt ≤ (b.data.data.size : Int) := hp
+    have hn : n.toInt.toNat ≤ b.data.data.size := by omega
+    have hm : min n.toInt.toNat b.data.data.size = n.toInt.toNat := Nat.min_eq_left hn
+    have hc : ((n.toNatClampNeg : Nat) : Int) = n.toInt := Int64.cast_toNatClampNeg n (by simp [Int64.le_iff_toInt_le]; omega)
+    have hm2 : min n.toNatClampNeg b.data.data.size = n.toNatClampNeg := Nat.min_eq_left (by omega)
+    simp [Slice.takeN, Array.size_extract, hm2]
+    omega
+  · simp [Slice.takeN]
+
+/-- Go `b.WriteTo(w)`: writes all the unread bytes to `w` (the model does not know the
+writer), and empties the buffer. The results are the count, the error and the new buffer. -/
+def bufferWriteTo (b : Buffer) (_w : Writer) : GoM (Int64 × Option Err × Buffer) :=
+  pure (b.data.len, none, {})
+
+@[spec] theorem bufferWriteTo_spec (b : Buffer) (w : Writer) :
+    ⦃ True ⦄ bufferWriteTo b w
+    ⦃ fun (n, e, b') => n.toInt = b.data.size ∧ e = none ∧ b'.data.size = 0 ⦄ := by
+  vcgen [bufferWriteTo]
+  simp
+
+/-- Go `io.ReadAll(&b)`: all the unread bytes, and the new (empty) buffer. -/
+def bufferReadAll (b : Buffer) : GoM (Slice UInt8 × Option Err × Buffer) :=
+  pure (b.data, none, {})
+
+@[spec] theorem bufferReadAll_spec (b : Buffer) :
+    ⦃ True ⦄ bufferReadAll b ⦃ fun (r, e, b') => r = b.data ∧ e = none ∧ b'.data.size = 0 ⦄ := by
+  vcgen [bufferReadAll]
+  simp
+
+/-! ## bytes.NewBuffer
+
+`bytes.NewBuffer(buf)` takes ownership of `buf`: the buffer is the same bytes, and the
+caller must not use `buf` after it (the translator accepts only a slice that nothing else
+has). -/
+
+/-- Go `bytes.NewBuffer(buf)`. -/
+def bytesNewBuffer (buf : Slice UInt8) : GoM (Option Buffer) := pure (some { data := buf })
+
+@[spec] theorem bytesNewBuffer_spec (buf : Slice UInt8) :
+    ⦃ True ⦄ bytesNewBuffer buf ⦃ fun r => ∃ b, r = some b ∧ b.data = buf ⦄ := by
+  vcgen [bytesNewBuffer]
+  exact ⟨_, rfl, rfl⟩
+
+/-! ## Through a pointer (the reads of a buffer) -/
+
+@[spec] def bufferReadP (p : Option Buffer) (q : Slice UInt8) :
+    GoM (Int64 × Option Err × Option Buffer × Slice UInt8) := do
+  let b ← Ptr.get p
+  let r ← bufferRead b q
+  return (r.1, r.2.1, some r.2.2.1, r.2.2.2)
+
+@[spec] def bufferReadByteP (p : Option Buffer) : GoM (UInt8 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferReadByte b
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferReadRuneP (p : Option Buffer) : GoM (Int32 × Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferReadRune b
+  return (r.1, r.2.1, r.2.2.1, some r.2.2.2)
+
+@[spec] def bufferNextP (p : Option Buffer) (n : Int64) : GoM (Slice UInt8 × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferNext b n
+  return (r.1, some r.2)
+
+@[spec] def bufferReadBytesP (p : Option Buffer) (d : UInt8) : GoM (Slice UInt8 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferReadBytes b d
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferReadStringP (p : Option Buffer) (d : UInt8) : GoM (GoString × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferReadString b d
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferTruncateP (p : Option Buffer) (n : Int64) : GoM (Option Buffer) := do
+  let b ← Ptr.get p
+  return some (← bufferTruncate b n)
+
+@[spec] def bufferWriteToP (p : Option Buffer) (w : Writer) : GoM (Int64 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferWriteTo b w
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def bufferReadAllP (p : Option Buffer) : GoM (Slice UInt8 × Option Err × Option Buffer) := do
+  let b ← Ptr.get p
+  let r ← bufferReadAll b
+  return (r.1, r.2.1, some r.2.2)
+
+/-- `io.ReadAll(bytes.NewBufferString(s))` and the like: the reader is not used again. -/
+def bufferReadAllFresh (p : Option Buffer) : GoM (Slice UInt8 × Option Err) := do
+  let b ← Ptr.get p
+  return (b.data, none)
+
+@[spec] theorem bufferReadAllFresh_spec (p : Option Buffer) :
+    ⦃ p ≠ none ⦄ bufferReadAllFresh p ⦃ fun (r, e) => (∃ b, p = some b ∧ r = b.data) ∧ e = none ⦄ := by
+  cases p with
+  | none => vcgen [bufferReadAllFresh, Ptr.get]; contradiction
+  | some b => vcgen [bufferReadAllFresh, Ptr.get]; exact ⟨_, rfl, rfl⟩
+
+/-! ## strings.Reader and bytes.Reader
+
+A `StrReader` holds the unread bytes and the total size (`Size()`). `strings.NewReader(s)`
+and `bytes.NewReader(b)` give a pointer. Reading is as for a `Buffer`, except that a read
+at the end gives `io.EOF` even for an empty `p`. -/
+
+/-- Go `strings.NewReader(s)`. -/
+def stringsNewReader (s : GoString) : GoM (Option StrReader) :=
+  pure (some { data := GoString.toSlice s, size := s.len })
+
+@[spec] theorem stringsNewReader_spec (s : GoString) :
+    ⦃ True ⦄ stringsNewReader s
+    ⦃ fun r => ∃ x, r = some x ∧ x.data.data = s.data ∧ x.size.toInt = (s.size : Int) ∧ x.data.size = s.size ⦄ := by
+  vcgen [stringsNewReader]
+  exact ⟨_, rfl, rfl, GoString.toInt_len s, rfl⟩
+
+/-- Go `bytes.NewReader(b)`. -/
+def bytesNewReader (b : Slice UInt8) : GoM (Option StrReader) :=
+  pure (some { data := b, size := b.len })
+
+@[spec] theorem bytesNewReader_spec (b : Slice UInt8) :
+    ⦃ True ⦄ bytesNewReader b
+    ⦃ fun r => ∃ x, r = some x ∧ x.data = b ∧ x.size.toInt = (b.size : Int) ⦄ := by
+  vcgen [bytesNewReader]
+  exact ⟨_, rfl, rfl, Slice.toInt_len b⟩
+
+/-- Go `r.Read(b)` of a `strings.Reader`: the count, the error, the new reader and the new `p`. -/
+def strReaderRead (r : StrReader) (p : Slice UInt8) : GoM (Int64 × Option Err × StrReader × Slice UInt8) :=
+  if r.data.size = 0 then pure (0, Io.eof, r, p)
+  else
+    let n := min p.size r.data.size
+    pure (Int64.ofNat n, none, { r with data := r.data.dropN n }, p.overwrite r.data n)
+
+@[spec] theorem strReaderRead_spec (r : StrReader) (p : Slice UInt8) :
+    ⦃ True ⦄ strReaderRead r p
+    ⦃ fun (n, e, r', p') => n.toInt = ((min p.size r.data.size : Nat) : Int) ∧ p'.size = p.size ∧
+        (∀ i : Nat, i < min p.size r.data.size → p'.data[i]? = r.data.data[i]?) ∧
+        (∀ i : Nat, min p.size r.data.size ≤ i → p'.data[i]? = p.data[i]?) ∧
+        r'.data.data = r.data.data.extract (min p.size r.data.size) r.data.size ∧
+        r'.data.size = r.data.size - min p.size r.data.size ∧ r'.size = r.size ∧
+        (r.data.size = 0 → e = Io.eof) ∧ (0 < r.data.size → e = none) ⦄ := by
+  have hs := p.size_lt
+  have hb := r.data.size_lt
+  vcgen [strReaderRead]
+  · rename_i h
+    have hm : min p.data.size r.data.data.size = 0 := by omega
+    have he : r.data.data = #[] := Array.eq_empty_of_size_eq_zero h
+    and_intros
+    all_goals first
+      | (simp [hm]; done)
+      | (intro i hi; omega)
+      | (intro i hi; rfl)
+      | (simp [hm, he]; done)
+      | (intro h'; omega)
+      | (intro _; rfl)
+      | rfl
+  · rename_i h
+    have hm : (Int64.ofNat (min p.data.size r.data.data.size)).toInt = ((min p.data.size r.data.data.size : Nat) : Int) :=
+      toInt_ofNat_lt _ (by omega)
+    and_intros
+    all_goals first
+      | exact hm
+      | (intro i hi; exact Slice.overwrite_lt p r.data _ i hi (by simp only [Slice.size]; omega) (by simp only [Slice.size]; omega))
+      | (intro i hi; exact Slice.overwrite_ge p r.data _ i hi)
+      | (simp [Slice.dropN]; done)
+      | (intro h0; omega)
+      | (intro _; rfl)
+      | rfl
+
+/-- Go `r.ReadByte()` of a `strings.Reader`. -/
+def strReaderReadByte (r : StrReader) : GoM (UInt8 × Option Err × StrReader) :=
+  if r.data.size = 0 then pure (0, Io.eof, r)
+  else pure (r.data.data.getD 0 0, none, { r with data := r.data.dropN 1 })
+
+@[spec] theorem strReaderReadByte_spec (r : StrReader) :
+    ⦃ True ⦄ strReaderReadByte r
+    ⦃ fun (c, e, r') => (r.data.size = 0 → e = Io.eof ∧ r' = r) ∧
+        (0 < r.data.size → e = none ∧ r.data.data[0]? = some c ∧
+          r'.data.data = r.data.data.extract 1 r.data.size ∧ r'.data.size = r.data.size - 1 ∧ r'.size = r.size) ⦄ := by
+  vcgen [strReaderReadByte]
+  · rename_i h
+    exact ⟨fun _ => ⟨rfl, rfl⟩, fun h' => by omega⟩
+  · rename_i h
+    refine ⟨fun h0 => absurd h0 h, fun _ => ⟨rfl, ?_, rfl, ?_, rfl⟩⟩
+    · have : 0 < r.data.data.size := by omega
+      simp only [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem this, Option.getD_some]
+    · simp [Slice.dropN]
+
+/-- Go `r.ReadRune()` of a `strings.Reader`. -/
+def strReaderReadRune (r : StrReader) : GoM (Int32 × Int64 × Option Err × StrReader) :=
+  if r.data.size = 0 then pure (0, 0, Io.eof, r)
+  else
+    let d := GoString.decodeAt r.data.data 0
+    pure (d.1, Int64.ofNat d.2, none, { r with data := r.data.dropN d.2 })
+
+@[spec] theorem strReaderReadRune_spec (r : StrReader) :
+    ⦃ True ⦄ strReaderReadRune r
+    ⦃ fun (_, n, e, r') => (r.data.size = 0 → e = Io.eof ∧ n.toInt = 0 ∧ r' = r) ∧
+        (0 < r.data.size → e = none ∧ 1 ≤ n.toInt ∧ n.toInt ≤ 4 ∧ n.toInt ≤ r.data.size ∧
+          r'.data.size = r.data.size - n.toInt ∧ r'.size = r.size ∧
+          r'.data.data = r.data.data.extract (GoString.decodeAt r.data.data 0).2 r.data.size) ⦄ := by
+  vcgen [strReaderReadRune]
+  · rename_i h
+    exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun h' => by omega⟩
+  · rename_i h
+    have hw := GoString.decodeAt_width r.data.data 0 (by omega)
+    have hn : (Int64.ofNat (GoString.decodeAt r.data.data 0).2).toInt = ((GoString.decodeAt r.data.data 0).2 : Int) :=
+      toInt_ofNat_lt _ (by omega)
+    refine ⟨fun h0 => absurd h0 h, fun _ => ⟨rfl, ?_, ?_, ?_, ?_, rfl, ?_⟩⟩
+    all_goals first
+      | (rw [hn]; omega; done)
+      | (simp [Slice.dropN]; done)
+      | (rw [hn]; simp [Slice.dropN]; omega; done)
+      | (rw [hn]; simp [Slice.dropN]; exact Int.ofNat_sub (by omega); done)
+      | (rw [hn]; simp [Slice.dropN, Nat.cast_sub hw.2.2]; done)
+
+/-- Go `r.Len()` of a `strings.Reader`: the unread bytes. -/
+def strReaderLen (r : StrReader) : Int64 := r.data.len
+
+@[simp, go_simp] theorem strReaderLen_toInt (r : StrReader) : (strReaderLen r).toInt = r.data.size :=
+  Slice.toInt_len r.data
+
+/-- Go `r.Size()` of a `strings.Reader`: the size of the whole text. -/
+def strReaderSize (r : StrReader) : Int64 := r.size
+
+/-- `io.ReadAll(strings.NewReader(s))`: all the unread bytes of a reader that nothing else has. -/
+def strReaderReadAllFresh (p : Option StrReader) : GoM (Slice UInt8 × Option Err) := do
+  let r ← Ptr.get p
+  return (r.data, none)
+
+@[spec] theorem strReaderReadAllFresh_spec (p : Option StrReader) :
+    ⦃ p ≠ none ⦄ strReaderReadAllFresh p ⦃ fun (d, e) => (∃ r, p = some r ∧ d = r.data) ∧ e = none ⦄ := by
+  cases p with
+  | none => vcgen [strReaderReadAllFresh, Ptr.get]; contradiction
+  | some r => vcgen [strReaderReadAllFresh, Ptr.get]; exact ⟨_, rfl, rfl⟩
+
+/-- Go `io.ReadAll(r)` of a `*strings.Reader`: all the unread bytes, and the new reader. -/
+def strReaderReadAll (r : StrReader) : GoM (Slice UInt8 × Option Err × StrReader) :=
+  pure (r.data, none, { r with data := default })
+
+@[spec] theorem strReaderReadAll_spec (r : StrReader) :
+    ⦃ True ⦄ strReaderReadAll r
+    ⦃ fun (d, e, r') => d = r.data ∧ e = none ∧ r'.data.size = 0 ∧ r'.size = r.size ⦄ := by
+  vcgen [strReaderReadAll]
+  simp
+
+@[spec] def strReaderReadP (p : Option StrReader) (q : Slice UInt8) :
+    GoM (Int64 × Option Err × Option StrReader × Slice UInt8) := do
+  let b ← Ptr.get p
+  let r ← strReaderRead b q
+  return (r.1, r.2.1, some r.2.2.1, r.2.2.2)
+
+@[spec] def strReaderReadByteP (p : Option StrReader) : GoM (UInt8 × Option Err × Option StrReader) := do
+  let b ← Ptr.get p
+  let r ← strReaderReadByte b
+  return (r.1, r.2.1, some r.2.2)
+
+@[spec] def strReaderReadRuneP (p : Option StrReader) : GoM (Int32 × Int64 × Option Err × Option StrReader) := do
+  let b ← Ptr.get p
+  let r ← strReaderReadRune b
+  return (r.1, r.2.1, r.2.2.1, some r.2.2.2)
+
+@[spec] def strReaderReadAllP (p : Option StrReader) : GoM (Slice UInt8 × Option Err × Option StrReader) := do
+  let b ← Ptr.get p
+  let r ← strReaderReadAll b
+  return (r.1, r.2.1, some r.2.2)
+
+end Std
+
+end Go2Lean

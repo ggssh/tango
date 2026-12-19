@@ -49,6 +49,9 @@ list.
 ### Standard Library & API Extensions
 - tango/conv: provides efficient and safe utilities for common type‑conversion scenarios.
 
+### Formal Verification
+- go verify: source-level contract verification backed by an in-tree go2lean fork, including Lean 4 proof checking, Go/Lean differential tests, concurrent exploration, and counterexample generation. See [Tango Verify](doc/tangoverify.md).
+
 ## Using Tango
 
 ### Build from Source

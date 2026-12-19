@@ -1,0 +1,4 @@
+input.go:6:19: //lean:decreases: w is a name for a[i:j], and a contract must name the place itself (docs/design/shared-memory.md 3.7)
+input.go:6:19: //lean:decreases: len needs a slice, a string or a map
+input.go:6:19: //lean:decreases: - needs integers
+input.go:6:19: //lean:decreases needs an integer expression

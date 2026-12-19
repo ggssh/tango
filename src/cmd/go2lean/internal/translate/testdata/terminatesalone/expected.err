@@ -1,0 +1,1 @@
+input.go:6:1: //lean:terminates is permitted only on a //lean:system function

@@ -1,0 +1,2 @@
+input.go:17:7: unsupported: the result of Add can share memory with its slice argument: assign it to the same variable (v = Add(v, …))
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

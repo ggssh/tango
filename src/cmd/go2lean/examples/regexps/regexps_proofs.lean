@@ -1,0 +1,176 @@
+/-
+Proofs of the contracts in Regexps.
+
+go2lean made this file. `go2lean gen` adds a proof for each new
+function; it does not change the proofs that are here.
+-/
+import examples.regexps.regexps_gen
+
+open Go2Lean Std.WP
+
+namespace examples.regexps
+
+theorem WhereBytes.correct : WhereBytes.spec := by
+  intro pattern_1 b
+  go_verify [WhereBytes]
+go_spec WhereBytes.correct
+
+theorem Valid.correct : Valid.spec := by
+  intro pattern
+  go_verify [Valid]
+go_spec Valid.correct
+
+theorem Matches.correct : Matches.spec := by
+  intro pattern s
+  go_verify [Matches]
+go_spec Matches.correct
+
+theorem MatchesDirect.correct : MatchesDirect.spec := by
+  intro pattern s
+  go_verify [MatchesDirect]
+go_spec MatchesDirect.correct
+
+theorem First.correct : First.spec := by
+  intro pattern s
+  go_verify [First]
+go_spec First.correct
+
+theorem Groups.correct : Groups.spec := by
+  intro pattern s
+  go_verify [Groups]
+go_spec Groups.correct
+
+theorem GroupCount.correct : GroupCount.spec := by
+  intro pattern
+  go_verify [GroupCount]
+go_spec GroupCount.correct
+
+theorem GroupsOK.correct : GroupsOK.spec := by
+  intro pattern s
+  go_verify [GroupsOK]
+go_spec GroupsOK.correct
+
+theorem Where.correct : Where.spec := by
+  intro pattern s
+  go_verify [Where]
+go_spec Where.correct
+
+theorem WhereGroups.correct : WhereGroups.spec := by
+  intro pattern s
+  go_verify [WhereGroups]
+go_spec WhereGroups.correct
+
+theorem All.correct : All.spec := by
+  intro pattern s n
+  go_verify [All]
+go_spec All.correct
+
+theorem Replace.correct : Replace.spec := by
+  intro pattern s
+  go_verify [Replace]
+go_spec Replace.correct
+
+theorem ReplaceBraces.correct : ReplaceBraces.spec := by
+  intro pattern s
+  go_verify [ReplaceBraces]
+go_spec ReplaceBraces.correct
+
+theorem ReplaceLiteral.correct : ReplaceLiteral.spec := by
+  intro pattern s
+  go_verify [ReplaceLiteral]
+go_spec ReplaceLiteral.correct
+
+theorem Quote.correct : Quote.spec := by
+  intro s
+  go_verify [Quote]
+go_spec Quote.correct
+
+theorem QuotedMatches.correct : QuotedMatches.spec := by
+  intro s
+  go_verify [QuotedMatches]
+go_spec QuotedMatches.correct
+
+theorem Source.correct : Source.spec := by
+  intro pattern
+  go_verify [Source]
+go_spec Source.correct
+
+theorem Version.correct : Version.spec := by
+  intro s
+  vcgen [Version]
+  case vc1 => decide +kernel
+  all_goals go_auto
+go_spec Version.correct
+
+theorem Named.correct : Named.spec := by
+  intro s
+  go_verify [Named]
+go_spec Named.correct
+
+theorem pattern.correct : pattern.spec := by
+  intro i
+  go_verify [pattern]
+go_spec pattern.correct
+
+theorem text.correct : text.spec := by
+  intro j
+  go_verify [text]
+go_spec text.correct
+
+set_option maxHeartbeats 2000000 in
+theorem Battery.correct : Battery.spec := by
+  intro s
+  go_verify [Battery]
+go_spec Battery.correct
+
+theorem Octal.correct : Octal.spec := by
+  intro s
+  vcgen [Octal]
+  case vc1 => decide +kernel
+  all_goals go_auto
+go_spec Octal.correct
+
+theorem SameName.correct : SameName.spec := by
+  intro s
+  vcgen [SameName]
+  case vc1 => decide +kernel
+  all_goals go_auto
+go_spec SameName.correct
+
+theorem limitPattern.correct : limitPattern.spec := by
+  intro i
+  go_verify [limitPattern]
+go_spec limitPattern.correct
+
+theorem Limits.correct : Limits.spec := by
+  go_verify [Limits]
+go_spec Limits.correct
+
+theorem Split.correct : Split.spec := by
+  intro pattern_1 s n
+  vcgen [Split]
+  all_goals first | (simp_all; done) | omega | skip
+  rename_i h hn
+  rw [Re.splitLimit, ite_eq_right (by omega)] at h
+  have bound := Int.ofNat_le.mpr h
+  rw [Int.toNat_of_nonneg hn] at bound
+  exact bound
+go_spec Split.correct
+
+theorem SplitEmpty.correct : SplitEmpty.spec := by
+  intro s n
+  vcgen [SplitEmpty] <;> first | decide +kernel | simp_all
+go_spec SplitEmpty.correct
+
+theorem SplitZero.correct : SplitZero.spec := by
+  intro s
+  vcgen [SplitZero] <;> simp_all [Re.splitLimit]
+go_spec SplitZero.correct
+
+theorem MatchBytes.correct : MatchBytes.spec := by
+  intro pattern_1 b
+  vcgen [MatchBytes]
+  all_goals cases (‹Option Regexp›) <;> simp_all [GoString.ofSlice]
+go_spec MatchBytes.correct
+
+end examples.regexps

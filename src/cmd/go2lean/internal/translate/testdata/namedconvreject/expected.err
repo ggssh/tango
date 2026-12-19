@@ -1,0 +1,3 @@
+input.go:9:16: //lean:ensures: a conversion other than between integer types, between string types or between bool types
+input.go:9:16: //lean:ensures: == needs two values of the same kind
+input.go:9:16: //lean:ensures needs a condition

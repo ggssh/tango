@@ -1,0 +1,1 @@
+input.go:4:2: //lean: comment is not in the doc comment of a function or directly before a for loop

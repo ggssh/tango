@@ -1,0 +1,137 @@
+# The Lake project of this Go module: the Lean files of the examples, next to
+# their Go code (examples/<dir>/<pkg>_gen.lean and <pkg>_proofs.lean). The
+# Go2Lean library is the Lake package in lean/.
+name = "go2lean_examples"
+defaultTargets = ["Verify"]
+
+[leanOptions]
+autoImplicit = false
+# Std.WP, vcgen and the loop invariant syntax are experimental in Lean 4.36.
+experimental.vcgen = true
+experimental.intrinsic = true
+
+[[require]]
+name = "go2lean"
+path = "lean"
+
+# The Lean files of each package are next to its Go files:
+# <dir>/<pkg>_gen.lean (made by go2lean gen) and <dir>/<pkg>_proofs.lean.
+[[lean_lib]]
+name = "Verify"
+srcDir = "."
+# go2lean gen adds the Lean modules of each package that it translates. (They
+# are roots, not globs: Lake 4.36 cannot read a glob with a name in «».)
+roots = [
+  "examples.abs.abs_gen",
+  "examples.abs.abs_proofs",
+  "examples.aliases.aliases_gen",
+  "examples.aliases.aliases_proofs",
+  "examples.appends.appends_gen",
+  "examples.appends.appends_proofs",
+  "examples.binsearch.binsearch_gen",
+  "examples.binsearch.binsearch_proofs",
+  "examples.borrow.borrow_gen",
+  "examples.borrow.borrow_proofs",
+  "examples.clock.clock_gen",
+  "examples.clock.clock_proofs",
+  "examples.collections.collections_gen",
+  "examples.collections.collections_proofs",
+  "examples.counters.counters_gen",
+  "examples.counters.counters_proofs",
+  "examples.errs.errs_gen",
+  "examples.errs.errs_proofs",
+  "examples.features.features_gen",
+  "examples.features.features_proofs",
+  "examples.floats.floats_gen",
+  "examples.floats.floats_proofs",
+  "examples.floatstr.floatstr_gen",
+  "examples.floatstr.floatstr_proofs",
+  "examples.fraction.fraction_gen",
+  "examples.fraction.fraction_proofs",
+  "examples.funcfields.funcfields_gen",
+  "examples.funcfields.funcfields_proofs",
+  "examples.funcs.funcs_gen",
+  "examples.funcs.funcs_proofs",
+  "examples.httpget.httpget_gen",
+  "examples.httpget.httpget_proofs",
+  "examples.iosync.iosync_gen",
+  "examples.iosync.iosync_proofs",
+  "examples.lang.lang_gen",
+  "examples.lang.lang_proofs",
+  "examples.list.list_gen",
+  "examples.list.list_proofs",
+  "examples.lru.lru_gen",
+  "examples.lru.lru_proofs",
+  "examples.mathfuncs.mathfuncs_gen",
+  "examples.mathfuncs.mathfuncs_proofs",
+  "examples.moves.moves_gen",
+  "examples.moves.moves_proofs",
+  "examples.mutex.mutex_gen",
+  "examples.mutex.mutex_proofs",
+  "examples.numbers.numbers_gen",
+  "examples.numbers.numbers_proofs",
+  "examples.osfiles.osfiles_gen",
+  "examples.osfiles.osfiles_proofs",
+  "examples.parse.parse_gen",
+  "examples.parse.parse_proofs",
+  "examples.pool.pool_gen",
+  "examples.pool.pool_proofs",
+  "examples.port.port_gen",
+  "examples.port.port_proofs",
+  "examples.probe.probe_gen",
+  "examples.probe.probe_proofs",
+  "examples.progress.progress_gen",
+  "examples.progress.progress_proofs",
+  "examples.readers.readers_gen",
+  "examples.readers.readers_proofs",
+  "examples.regexps.regexps_gen",
+  "examples.regexps.regexps_proofs",
+  "examples.replacer.replacer_gen",
+  "examples.replacer.replacer_proofs",
+  "examples.ring.ring_gen",
+  "examples.ring.ring_proofs",
+  "examples.semantics.semantics_gen",
+  "examples.semantics.semantics_proofs",
+  "examples.shapes.shapes_gen",
+  "examples.shapes.shapes_proofs",
+  "examples.sort.sort_gen",
+  "examples.sort.sort_proofs",
+  "examples.stack.stack_gen",
+  "examples.stack.stack_proofs",
+  "examples.state.state_gen",
+  "examples.state.state_proofs",
+  "examples.stats.stats_gen",
+  "examples.stats.stats_proofs",
+  "examples.statuses.statuses_gen",
+  "examples.statuses.statuses_proofs",
+  "examples.stdcalls.stdcalls_gen",
+  "examples.stdcalls.stdcalls_proofs",
+  "examples.strfuncs.strfuncs_gen",
+  "examples.strfuncs.strfuncs_proofs",
+  "examples.summaries.summaries_gen",
+  "examples.summaries.summaries_proofs",
+  "examples.syncs.syncs_gen",
+  "examples.syncs.syncs_proofs",
+  "examples.text.text_gen",
+  "examples.text.text_proofs",
+  "examples.textbytes.textbytes_gen",
+  "examples.textbytes.textbytes_proofs",
+  "examples.textmore.textmore_gen",
+  "examples.textmore.textmore_proofs",
+  "examples.timefuncs.timefuncs_gen",
+  "examples.timefuncs.timefuncs_proofs",
+  "examples.timeparse.timeparse_gen",
+  "examples.timeparse.timeparse_proofs",
+  "examples.urls.urls_gen",
+  "examples.urls.urls_proofs",
+  "examples.variadic.variadic_gen",
+  "examples.variadic.variadic_proofs",
+  "examples.wordcount.wordcount_gen",
+  "examples.wordcount.wordcount_proofs",
+  # The spike of a heap for marked types (issue #89): the model that go2lean
+  # makes (#90), and the proofs of its contracts by hand. Not named _gen and
+  # _proofs, so that the axiom check of generated files does not take them.
+  "spike.heap.heap_translated",
+  "spike.heap.heap_verify",
+  "spike.heap.heap_diff",
+]

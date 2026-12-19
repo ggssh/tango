@@ -45,3 +45,9 @@ TangoLLVM
   https://github.com/bytedance/tangollvm by its preparation script.
   Their source notices and licenses are retained when copied into Tango;
   copying them does not change their licenses to Tango's BSD license.
+
+go2lean
+  src/cmd/go2lean contains a fork of https://github.com/kitproj/go2lean
+  at commit b15198212280132adb19092b5cde428217111076.
+  Copyright (c) 2026 Alex Collins. Distributed under the MIT License;
+  the full license is in src/cmd/go2lean/LICENSE.

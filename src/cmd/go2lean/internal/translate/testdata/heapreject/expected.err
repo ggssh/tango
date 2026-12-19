@@ -1,0 +1,46 @@
+input.go:6:6: unsupported: //lean:heap on a type that is not a struct
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:23:6: unsupported: the field Cfg of the //lean:heap type Bad: a pointer to a type that is not //lean:heap (it would share memory with the value model)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:23:6: unsupported: the field F of the //lean:heap type Bad: a function value
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:23:6: unsupported: the field Any of the //lean:heap type Bad: an interface
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:23:6: unsupported: the field Kids of the //lean:heap type Bad: a slice, a map or a struct that holds a pointer to Bad itself (Lean cannot nest the structure in itself; a field *Bad can)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:23:6: unsupported: the type any in a struct or in a named type (GoAny has a case for each struct)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:33:6: unsupported: the //lean:heap types A and B point to each other (a cycle of two types; a type can point to itself)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:38:6: unsupported: the //lean:heap types B and A point to each other (a cycle of two types; a type can point to itself)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:40:12: unsupported: a new //lean:heap node in the value of a package-level variable (the heap is a state of the functions, as the variables that change will be: issue #134)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:43:1: unsupported: a value of the //lean:heap type Node (use a pointer *Node)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:49:27: unsupported: a read or a write of the heap in a function literal
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:60:9: unsupported: a function that uses the heap as a function value
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:65:7: unsupported: a slice or a map of a //lean:heap node used other than by an index, len, delete, a range, a comparison with nil or an append to itself (a copy would share the memory of the node)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:71:11: unsupported: a slice or a map that is not new, written to a //lean:heap node (it would share memory with the node)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:71:11: unsupported: a copy of a slice or map shares its memory
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:76:2: unsupported: an assignment of two or more values where a target is in the heap (write one assignment for each)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:82:2: unsupported: an assignment to the heap through a pointer that is read from the heap, with a value that calls a function that uses the heap (Go reads the pointer first: write it to a variable)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:93:2: unsupported: a value of the //lean:heap type Node (use a pointer *Node)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:93:7: unsupported: *p of the //lean:heap type Node, which has a slice, a map or a pointer (a copy of the node would share memory)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:99:9: unsupported: a pointer to a //lean:heap type as an interface value (the sum type of an interface has values of the value model)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:105:19: //lean:decreases: length(p) of a //lean:heap pointer needs a loop that steps by p = p.f, with p a variable of the function
+input.go:105:19: //lean:decreases needs an integer expression
+input.go:125:6: unsupported: //lean:heap on a generic type
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90
+input.go:129:18: unsupported: a pointer to a //lean:heap type as an interface value (the sum type of an interface has values of the value model)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/90

@@ -1,0 +1,149 @@
+package translate
+
+import (
+	"go/ast"
+	"go/types"
+)
+
+// Inputs (issue #138). An input is a call whose result Go can change from
+// one call to the next with the same arguments: the clock (time.Now,
+// time.Since, time.Until), a file (os.Open, os.ReadFile, os.Stat, f.Close,
+// …) and a reader of the system (r.Read, io.ReadAll of an io.Reader). GoM
+// has no state, so the model of an input was a function of its arguments,
+// and a proof could equate two calls. Now the model of an input runs in
+// GoIO, which is StateT World GoM (lean/Go2Lean/Monad.lean): each call has
+// a new tick of the world, and its value is an opaque function of the tick,
+// so a proof cannot equate two calls.
+//
+// A function of the package that calls an input, or a function that does,
+// runs in GoIO too (findInputs). Its contract holds for each world at the
+// call. A function literal, an init function and the value of a
+// package-level variable cannot read an input (their Lean terms are GoM),
+// and neither can a method that a call through an interface or an error
+// type uses: the translator rejects them (needIO).
+//
+// An operation on an atomic or a sync.Map behind a pointer or in a slice is
+// an input too (issue #70): another goroutine can change the value. So is
+// a Lock or an RLock of a mutex in a struct that another goroutine can reach
+// (issue #147): the struct is new after it (lockHavoc). An acquire on an
+// atomic in such a struct makes the struct new too (atomicHavoc, issue #152).
+//
+// The environment, the flags and os.Args are not inputs: they have one value
+// for the run (docs/trust.md).
+
+// inputCall tells if c is a call of an input model.
+func (t *translator) inputCall(c *ast.CallExpr) bool {
+	if op := t.stateOpOf(c); op != nil {
+		// r.Read(p) on an io.Reader or an *os.File; a buffer or a
+		// strings.Reader is a value of the program. An atomic or a
+		// sync.Map that another goroutine can reach (sharedSync).
+		return op.typ == "Reader" || t.sharedSync(op)
+	}
+	if place, _ := t.lockHavoc(c); place != nil {
+		// A Lock of a mutex in a struct that another goroutine can reach.
+		return true
+	}
+	fn := t.callee(c)
+	if fn == nil || fn.Pkg() == nil {
+		return false
+	}
+	sig := fn.Type().(*types.Signature)
+	if sig.Recv() == nil {
+		switch fn.Pkg().Path() + "." + fn.Name() {
+		case "time.Now", "time.Since", "time.Until",
+			"os.Open", "os.Create", "os.OpenFile", "os.ReadFile", "os.WriteFile", "os.Stat",
+			"os.Remove", "os.Mkdir", "os.MkdirAll", "os.Getwd":
+			return true
+		case "io.ReadAll":
+			// A new buffer or reader (io.ReadAll(strings.NewReader(s))) is a value.
+			if len(c.Args) == 1 && t.freshReader(c.Args[0]) {
+				if _, _, _, ok := t.concreteReader(c.Args[0]); ok {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	path, name, _ := sysNamed(sig.Recv().Type())
+	switch path + "." + name + "." + fn.Name() {
+	case "os.File.Close", "os.File.Sync":
+		return true
+	}
+	return false
+}
+
+// findInputs finds the functions of the package that read an input, directly
+// or through a call of a function of the program: they run in GoIO. A call
+// in a function literal does not count (needIO rejects it).
+func (t *translator) findInputs(funcs []*ast.FuncDecl) {
+	t.inputs = map[*types.Func]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, fd := range funcs {
+			fn := t.funcObj(fd)
+			if t.inputs[fn] || fd.Body == nil {
+				continue
+			}
+			found := false
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if found {
+					return false
+				}
+				switch n := n.(type) {
+				case *ast.FuncLit:
+					return false
+				case *ast.CallExpr:
+					if t.inputCall(n) {
+						found = true
+					} else if callee := t.calledFunc(n); callee != nil && t.isInputFunc(callee) {
+						found = true
+					}
+				}
+				return !found
+			})
+			if found {
+				t.inputs[fn] = true
+				changed = true
+			}
+		}
+	}
+}
+
+// isInputFunc tells if a function of the program runs in GoIO.
+func (t *translator) isInputFunc(fn *types.Func) bool {
+	fn = fn.Origin()
+	switch {
+	case fn.Pkg() == t.pkg:
+		return t.inputs[fn]
+	case t.isDep(fn.Pkg()):
+		t.depInOut(fn) // analyses the package
+		return t.opts.depInputs[fn.Pkg().Path()][funcKey(fn)]
+	}
+	return false
+}
+
+// needIO checks that the call c of an input, or of a function that reads
+// one, is in the body of a function that runs in GoIO.
+func (f *funcCtx) needIO(c *ast.CallExpr) {
+	if f.io {
+		return
+	}
+	where := "here"
+	switch {
+	case f.lit != nil:
+		where = "in a function literal"
+	case f.fd == nil:
+		where = "in the value of a package-level variable"
+	case f.fd.Recv == nil && f.fd.Name.Name == "init":
+		where = "in an init function"
+	}
+	what := "a call that reads an input (the clock, a file or a reader: " + f.t.callName(c) + ")"
+	if place, _ := f.t.lockHavoc(c); place != nil {
+		what = "a Lock of a mutex that another goroutine can reach (it makes the struct that holds the mutex unknown, an input)"
+	} else if op := f.t.stateOpOf(c); op != nil && (op.typ == "Atomic" || op.typ == "SyncMap") {
+		what = "the operation " + op.method + " of an atomic or a sync.Map that another goroutine can reach (it gives a value, or makes the struct that holds the atomic unknown, an input)"
+	}
+	f.t.unsupported(c, what+" "+where+
+		": the model reads an input only in a function or a method that it calls directly (issue #138)")
+}

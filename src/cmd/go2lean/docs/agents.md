@@ -1,0 +1,78 @@
+# Using go2lean with an agent
+
+This guide is for a coding agent, or a person, who adds contracts and proofs to Go code. `go2lean init`, `go2lean help` and a failing `go2lean check` all link to it. If you are new to go2lean, start with [the tutorial](tutorial.md). The contract language is in [contracts.md](contracts.md).
+
+## The workflow
+
+1. **Set up once.** Run `go get -tool github.com/kitproj/go2lean/cmd/go2lean@latest`, then `go tool go2lean init`.
+2. **Choose what to verify.** Pick small functions where a bug is costly: parsing, validation, authorization checks, arithmetic on sizes and offsets, state machines. Don't start with the whole program.
+3. **Check what go2lean can translate.** Run `go tool go2lean needs ./...` (see below) before you write proofs.
+4. **Write the contract from the intent, not from the code.** Base it on the doc comment, the documentation or the tests. A contract copied from the code proves nothing. Start with `//lean:requires` and `//lean:ensures`. Add a `//lean:invariant` and a `//lean:decreases` to each `for` loop.
+5. **Run `go tool go2lean check ./...`.** The default proof often succeeds with no change.
+6. **When a proof fails, find out why** (see below). The contract can be wrong, the code can be wrong, or the proof can need help.
+7. **When you think the code is wrong, prove it** with `go2lean refute` (see below), and report the input.
+8. **Stop when the checklist at the end is done.**
+
+## Before you write proofs
+
+Before you start, and after you add contracts, run `go tool go2lean needs ./...`. It lists all the library calls with no model and the unsupported constructs in the code that the contracts reach, at one time. Plan the trusted functions (see below) from this list before you write proofs.
+
+## When a proof fails
+
+1. Read the build output. `check` names the Go function and the line in the proof file. The Lean error above it shows the condition that `go_verify` could not prove: the hypotheses, and the goal under `⊢`.
+2. Decide what is wrong. If the condition is false, the contract or the code is wrong: correct the one that does not agree with the intent. If the condition is true but needs a fact about the earlier iterations, add a `//lean:invariant`. If the condition is true and follows from the hypotheses, write the proof by hand.
+3. To write a proof by hand, change `go_verify [F]` in the proof file to `vcgen [F]` and `all_goals go_auto`. Then add a `case vcN => …` for each condition that stays. The build output gives the name `vcN`. See steps 3 and 4 of [docs/tutorial.md](docs/tutorial.md).
+4. Never use `sorry` to make a failure go away. The axiom check rejects it.
+
+## When go2lean cannot translate the code
+
+1. Read the error. It gives the Go position and the reason, and the steps that follow. For example:
+
+   ```
+   port.go:12:9: strings.Replace has no model in go2lean v0.5.0
+       Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still missing, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/41
+   ```
+
+   Do the steps: a newer version can have the model. A 👍 on the issue, or a new issue, tells the project which models to add next.
+2. Look for the construct in [docs/subset.md](docs/subset.md). It shows what is supported, and the rules for shared memory.
+3. Do not change working production code only to make it translate.
+4. Put the code that go2lean cannot translate in a small function, and give it `//lean:trusted` and a contract. A trusted contract is an axiom: go2lean does not prove it. The axiom check lists each trusted contract, so a person can review it.
+
+## When a contract is false
+
+If a proof fails and you suspect a bug, find an input that breaks the contract. Run it with `refute`:
+
+```sh
+$ go tool go2lean refute ./mathx.Clamp 0 5 1
+Clamp(0, 5, 1)
+  Lean: 5
+  Go:   5
+  The contract of Clamp is false for this input: Lean proved Clamp.refuted : ¬ Clamp.spec, by decide.
+```
+
+- The arguments are Go literals, one for each parameter, with the receiver first. A string needs shell quotes: `'"abc"'`.
+- `refute` runs the input in Go and in the Lean model, and then proves that the contract fails. The result is a reproducible finding, not a guess.
+- If `refute` says the input "is not a counterexample", the contract holds for that input. Try another input, or look again at the proof.
+- If it says "Cannot decide", the call reaches a model whose value Lean doesn't know, such as a `//lean:trusted` function or `time.ParseDuration`.
+- Decide what the input means. Either the code has a bug (fix the code, or report it), or the contract is too strong (fix the contract). Don't weaken a contract only so that it proves: the contract states the intent.
+- `-keep` writes the theorem to a file that you can attach to a bug report.
+
+## Choosing trusted boundaries
+
+`//lean:trusted` turns a function's contract into an axiom: go2lean does not translate or prove the body. Use it only:
+
+- for code that go2lean can't translate yet, such as I/O, a library with no model, or a construct that `needs` lists;
+- around the smallest function that holds such code, so the logic around it is still proved;
+- with a contract that is obviously true of the body, such as a range of results or the absence of a panic. Don't use it for the behaviour you most want to prove.
+
+Each trusted contract shows up in the axiom check. Say which ones there are when you report the work, because a person must accept each of them.
+
+## When the work is done
+
+The work is done when all of these are true:
+
+- `go tool go2lean check ./...` exits with status 0.
+- The axiom check prints `checked N theorems, 0 with sorry or other axioms` and `checked N contracts, 0 without a proof`. If it prints `the proofs trust these contracts (//lean:trusted)`, each item in the list is a contract that a person must accept.
+- The generated Lean is up to date. CI can run `go tool go2lean gen ./...` and then `git diff --exit-code`.
+
+`lake build` alone is not sufficient: it passes when a proof has `sorry`.

@@ -1,0 +1,567 @@
+import Lean
+/-
+The model of concurrent Go programs: a state machine, as in TLA+.
+
+A Go program with goroutines becomes a `Sys`: one small program (a list of
+`Instr`) for each Go function that runs as a goroutine. A state has each
+goroutine's program counter and variables, the channels, the wait groups and
+the mutexes. One step of the system is one instruction of one goroutine,
+so the steps of the goroutines interleave in each possible order. A send on
+an unbuffered channel and the receive that takes the value are one step.
+
+`check` computes the set of reachable states and checks that it is closed
+under steps, that the initial state is in it, and that no state in it is
+deadlocked or panicked. `check_sound` proves that then no reachable state is
+deadlocked or panicked. So a proof that a program is deadlock-free is
+`check_sound sys fuel (by decide)`: the Lean kernel computes the check.
+
+Values are mathematical integers in this model: a concurrent program with
+integer overflow is out of scope.
+-/
+
+namespace Go2Lean.Conc
+
+/-- An expression over the variables of a goroutine. A condition is an
+integer: 0 is false. -/
+inductive Expr where
+  | lit (n : Int)
+  | var (i : Nat)
+  | add (a b : Expr)
+  | sub (a b : Expr)
+  | mul (a b : Expr)
+  | lt (a b : Expr)
+  | le (a b : Expr)
+  | eq (a b : Expr)
+  | not (a : Expr)
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
+
+def Expr.eval (locals : List Int) : Expr → Int
+  | .lit n => n
+  | .var i => locals.getD i 0
+  | .add a b => a.eval locals + b.eval locals
+  | .sub a b => a.eval locals - b.eval locals
+  | .mul a b => a.eval locals * b.eval locals
+  | .lt a b => if a.eval locals < b.eval locals then 1 else 0
+  | .le a b => if a.eval locals ≤ b.eval locals then 1 else 0
+  | .eq a b => if a.eval locals = b.eval locals then 1 else 0
+  | .not a => if a.eval locals = 0 then 1 else 0
+
+/-- One instruction. A channel, a wait group or a mutex is an integer: its
+index in the state. -/
+inductive Instr where
+  | assign (dst : Nat) (e : Expr)
+  | jmp (target : Nat)
+  /-- Jump if the condition is 0 (false). -/
+  | jz (cond : Expr) (target : Nat)
+  | makeChan (dst : Nat) (cap : Nat)
+  | send (ch : Expr) (v : Expr)
+  /-- Receive into `dst`; `ok` gets 1, or 0 if the channel is closed and empty. -/
+  | recv (ch : Expr) (dst : Nat) (ok : Nat)
+  | close (ch : Expr)
+  | makeWG (dst : Nat)
+  | wgAdd (wg : Expr) (n : Expr)
+  | wgWait (wg : Expr)
+  | makeMutex (dst : Nat)
+  | lock (mu : Expr)
+  | unlock (mu : Expr)
+  /-- `go f(args)`: start a goroutine that runs function `fn`. -/
+  | spawn (fid : Nat) (args : List Expr)
+  | halt
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
+
+/-- A function: its instructions, the number of its variables, and the Go
+position of each instruction (for traces). -/
+structure Func where
+  name : String
+  code : List Instr
+  nlocals : Nat
+  pos : List String
+  deriving Repr, DecidableEq, Inhabited
+
+/-- A system: the functions, and the one that starts (main). -/
+structure Sys where
+  funcs : List Func
+  main : Nat
+  deriving Repr, Inhabited
+
+structure Proc where
+  fid : Nat
+  pc : Nat
+  locals : List Int
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
+
+structure Chan where
+  cap : Nat
+  buf : List Int
+  closed : Bool
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
+
+structure St where
+  procs : List Proc
+  chans : List Chan
+  wgs : List Int
+  mutexes : List Bool
+  panicked : Bool
+  deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
+
+def instrOf (sys : Sys) (p : Proc) : Instr :=
+  ((sys.funcs.getD p.fid default).code).getD p.pc .halt
+
+def setLocal (p : Proc) (i : Nat) (v : Int) : Proc :=
+  { p with locals := p.locals.set i v }
+
+/-- Run the local instructions (assign, jmp, jz) of a goroutine, up to its
+next instruction that another goroutine can see. A local step changes only
+the goroutine's own variables, so it does not change what the other
+goroutines can do: the steps of the system are the visible instructions.
+This makes the state space much smaller. `fuel` bounds a loop with no
+visible instruction. -/
+def runLocal (sys : Sys) : Nat → Proc → Proc
+  | 0, p => p
+  | fuel + 1, p =>
+    match ((sys.funcs.getD p.fid default).code).getD p.pc .halt with
+    | .assign dst e => runLocal sys fuel { p with pc := p.pc + 1, locals := p.locals.set dst (e.eval p.locals) }
+    | .jmp t => runLocal sys fuel { p with pc := t }
+    | .jz c t => runLocal sys fuel (if c.eval p.locals = 0 then { p with pc := t } else { p with pc := p.pc + 1 })
+    | _ => p
+
+def localFuel : Nat := 10000
+
+def mainProc (sys : Sys) : Proc :=
+  let f := sys.funcs.getD sys.main default
+  runLocal sys localFuel (Proc.mk sys.main 0 (List.replicate f.nlocals 0))
+
+def initial (sys : Sys) : St :=
+  St.mk [mainProc sys] [] [] [] false
+
+
+def setProc (s : St) (i : Nat) (p : Proc) : St := { s with procs := s.procs.set i p }
+
+/-- The next instruction, and then the local instructions after it. -/
+def advanceIn (sys : Sys) (p : Proc) : Proc := runLocal sys localFuel { p with pc := p.pc + 1 }
+
+def idx (v : Int) : Nat := v.toNat
+
+/-- The states after one step of goroutine `i`, other than the step of a
+receiver on an unbuffered channel, which `rendezvous` makes. -/
+def stepProc (sys : Sys) (s : St) (i : Nat) (p : Proc) : List St :=
+  let ev := fun (e : Expr) => e.eval p.locals
+  match instrOf sys p with
+  | .halt => []
+  | .assign _ _ => [setProc s i (runLocal sys localFuel p)]
+  | .jmp t => [setProc s i (runLocal sys localFuel { p with pc := t })]
+  | .jz _ _ => [setProc s i (runLocal sys localFuel p)]
+  | .makeChan dst cap =>
+    let s' := { s with chans := s.chans ++ [{ cap := cap, buf := [], closed := false }] }
+    [setProc s' i (advanceIn sys (setLocal p dst s.chans.length))]
+  | .send ch v =>
+    let c := s.chans.getD (idx (ev ch)) default
+    if c.closed then [{ s with panicked := true }]
+    else if c.cap = 0 then []  -- a rendezvous: see `rendezvous`
+    else if c.buf.length < c.cap then
+      let s' := { s with chans := s.chans.set (idx (ev ch)) { c with buf := c.buf ++ [ev v] } }
+      [setProc s' i (advanceIn sys p)]
+    else []
+  | .recv ch dst ok =>
+    let c := s.chans.getD (idx (ev ch)) default
+    match c.buf with
+    | v :: rest =>
+      let s' := { s with chans := s.chans.set (idx (ev ch)) { c with buf := rest } }
+      [setProc s' i (advanceIn sys (setLocal (setLocal p dst v) ok 1))]
+    | [] => if c.closed then [setProc s i (advanceIn sys (setLocal (setLocal p dst 0) ok 0))] else []
+  | .close ch =>
+    let c := s.chans.getD (idx (ev ch)) default
+    if c.closed then [{ s with panicked := true }]
+    else [setProc { s with chans := s.chans.set (idx (ev ch)) { c with closed := true } } i (advanceIn sys p)]
+  | .makeWG dst =>
+    [setProc { s with wgs := s.wgs ++ [0] } i (advanceIn sys (setLocal p dst s.wgs.length))]
+  | .wgAdd wg n =>
+    let v := s.wgs.getD (idx (ev wg)) 0 + ev n
+    if v < 0 then [{ s with panicked := true }]
+    else [setProc { s with wgs := s.wgs.set (idx (ev wg)) v } i (advanceIn sys p)]
+  | .wgWait wg => if s.wgs.getD (idx (ev wg)) 0 = 0 then [setProc s i (advanceIn sys p)] else []
+  | .makeMutex dst =>
+    [setProc { s with mutexes := s.mutexes ++ [false] } i (advanceIn sys (setLocal p dst s.mutexes.length))]
+  | .lock mu =>
+    if s.mutexes.getD (idx (ev mu)) false then []
+    else [setProc { s with mutexes := s.mutexes.set (idx (ev mu)) true } i (advanceIn sys p)]
+  | .unlock mu =>
+    if s.mutexes.getD (idx (ev mu)) false then
+      [setProc { s with mutexes := s.mutexes.set (idx (ev mu)) false } i (advanceIn sys p)]
+    else [{ s with panicked := true }]
+  | .spawn fid args =>
+    let f := sys.funcs.getD fid default
+    let locals := (args.map ev) ++ List.replicate (f.nlocals - args.length) 0
+    [setProc { s with procs := s.procs ++ [runLocal sys localFuel { fid := fid, pc := 0, locals := locals }] } i (advanceIn sys p)]
+
+/-- The steps where goroutine `i` sends on an unbuffered channel and
+goroutine `j` receives the value, as one step. -/
+def rendezvous (sys : Sys) (s : St) (i : Nat) (p : Proc) : List St :=
+  match instrOf sys p with
+  | .send ch v =>
+    let c := s.chans.getD (idx (ch.eval p.locals)) default
+    if c.cap ≠ 0 || c.closed then [] else
+    (List.range s.procs.length).filterMap fun j =>
+      if j = i then none else
+      let q := s.procs.getD j default
+      match instrOf sys q with
+      | .recv ch' dst ok =>
+        if ch'.eval q.locals = ch.eval p.locals then
+          some (setProc (setProc s i (advanceIn sys p)) j
+            (advanceIn sys (setLocal (setLocal q dst (v.eval p.locals)) ok 1)))
+        else none
+      | _ => none
+  | _ => []
+
+/-- The main goroutine (goroutine 0) is at its end: the program has ended,
+as in Go, also if other goroutines are blocked. -/
+def mainDone (sys : Sys) (s : St) : Bool :=
+  instrOf sys (s.procs.getD 0 default) == .halt
+
+/-- All the states after one step. A panicked state, and a state where main
+has ended, have no steps. -/
+def successors (sys : Sys) (s : St) : List St :=
+  if s.panicked || mainDone sys s then [] else
+  (List.range s.procs.length).flatMap fun i =>
+    let p := s.procs.getD i default
+    stepProc sys s i p ++ rendezvous sys s i p
+
+/-- No step is possible, and main is not at its end: Go reports "all
+goroutines are asleep - deadlock!". -/
+def deadlocked (sys : Sys) (s : St) : Bool :=
+  !s.panicked && (successors sys s).isEmpty && !mainDone sys s
+
+/-- The states that the system can reach. -/
+inductive Reachable (sys : Sys) : St → Prop where
+  | init : Reachable sys (initial sys)
+  | step {s t : St} : Reachable sys s → t ∈ successors sys s → Reachable sys t
+
+/-- A set of states: the reachable states after at most `fuel` rounds. -/
+def closure (sys : Sys) : Nat → List St → List St
+  | 0, S => S
+  | n + 1, S =>
+    let next := (S.flatMap (successors sys)).eraseDups.filter (fun t => !S.contains t)
+    if next.isEmpty then S else closure sys n (S ++ next)
+
+/-- The check: the set has the initial state, every step from a state in the
+set goes to a state in the set, and no state in it is deadlocked or panicked. -/
+def check (sys : Sys) (fuel : Nat) : Bool :=
+  let S := closure sys fuel [initial sys]
+  S.contains (initial sys) &&
+  S.all (fun s => (successors sys s).all (fun t => S.contains t)) &&
+  S.all (fun s => !deadlocked sys s && !s.panicked)
+
+theorem reachable_mem {sys : Sys} {S : List St} (hinit : initial sys ∈ S)
+    (hclosed : ∀ s ∈ S, ∀ t ∈ successors sys s, t ∈ S) :
+    ∀ s, Reachable sys s → s ∈ S := by
+  intro s h
+  induction h with
+  | init => exact hinit
+  | step _ ht ih => exact hclosed _ ih _ ht
+
+/-- If the check passes, no reachable state is deadlocked or panicked: the
+program cannot deadlock, and it does not panic (send on a closed channel,
+close of a closed channel, a negative WaitGroup counter, unlock of an
+unlocked mutex). -/
+theorem check_sound (sys : Sys) (fuel : Nat) (h : check sys fuel = true) :
+    ∀ s, Reachable sys s → deadlocked sys s = false ∧ s.panicked = false := by
+  simp only [check, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
+  obtain ⟨⟨hinit, hclosed⟩, hsafe⟩ := h
+  intro s hs
+  have hm := reachable_mem hinit (fun s hs t ht => by simpa using hclosed s hs t ht) s hs
+  have := hsafe s hm
+  simp only [Bool.not_eq_eq_eq_not, Bool.not_true] at this
+  exact this
+
+/-- No reachable state is deadlocked or panicked. -/
+def Safe (sys : Sys) : Prop :=
+  ∀ s, Reachable sys s → deadlocked sys s = false ∧ s.panicked = false
+
+/-! ## Liveness: every goroutine ends
+
+`checkTerm` checks that the reachable states have no cycle: it puts them in
+layers, so that each step goes to a lower layer, and it checks that in each
+state with no step, each goroutine is at its end. Then every execution, in
+every schedule, ends with each goroutine at its end (`checkTerm_sound`). No
+fairness assumption is necessary, because the property holds for every
+schedule. A program that can run forever (a spin lock, a server) has a
+cycle, and the check fails.
+-/
+
+/-- Each goroutine is at its end. -/
+def allDone (sys : Sys) (s : St) : Bool :=
+  s.procs.all fun p => instrOf sys p == .halt
+
+/-- The layer of a state, if it has one. -/
+def rankOf (R : List (St × Nat)) (s : St) : Option Nat :=
+  (R.find? (fun e => e.1 == s)).map (·.2)
+
+/-- Put the states in layers: a state goes in layer k when each of its
+successors is in a layer below k. -/
+def layers (sys : Sys) (S : List St) : Nat → List (St × Nat) → Nat → List (St × Nat)
+  | 0, R, _ => R
+  | fuel + 1, R, k =>
+    let ready := S.filter fun s =>
+      (rankOf R s).isNone && (successors sys s).all (fun t => (rankOf R t).isSome)
+    if ready.isEmpty then R else layers sys S fuel (R ++ ready.map (·, k)) (k + 1)
+
+/-- Each step from a state goes to a state in a lower layer. -/
+def decreases (sys : Sys) (R : List (St × Nat)) (s : St) : Bool :=
+  match rankOf R s with
+  | none => false
+  | some r => (successors sys s).all fun t =>
+    match rankOf R t with
+    | some r' => decide (r' < r)
+    | none => false
+
+def checkTerm (sys : Sys) (fuel : Nat) : Bool :=
+  let S := closure sys fuel [initial sys]
+  let R := layers sys S fuel [] 0
+  S.contains (initial sys) &&
+  S.all (fun s => (successors sys s).all (fun t => S.contains t)) &&
+  S.all (fun s => decreases sys R s) &&
+  S.all (fun s => !(successors sys s).isEmpty || allDone sys s)
+
+/-- `P` holds now, or there is a step and `P` eventually holds after each
+step: on every path from the state, `P` eventually holds. -/
+inductive Eventually (sys : Sys) (P : St → Prop) : St → Prop where
+  | now {s : St} : P s → Eventually sys P s
+  | later {s : St} : successors sys s ≠ [] → (∀ t ∈ successors sys s, Eventually sys P t) →
+      Eventually sys P s
+
+theorem Eventually.mono {sys : Sys} {P Q : St → Prop} (hpq : ∀ s, P s → Q s) :
+    ∀ {s}, Eventually sys P s → Eventually sys Q s := by
+  intro s h
+  induction h with
+  | now hp => exact .now (hpq _ hp)
+  | later hne _ ih => exact .later hne ih
+
+/-- In every execution from a reachable state where `P` holds, `Q` holds later. -/
+def LeadsTo (sys : Sys) (P Q : St → Prop) : Prop :=
+  ∀ s, Reachable sys s → P s → Eventually sys Q s
+
+/-- Every execution ends with each goroutine at its end. -/
+def Terminates (sys : Sys) : Prop :=
+  ∀ s, Reachable sys s → Eventually sys (fun t => allDone sys t = true) s
+
+theorem checkTerm_sound (sys : Sys) (fuel : Nat) (h : checkTerm sys fuel = true) :
+    Terminates sys := by
+  simp only [checkTerm, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
+  obtain ⟨⟨⟨hinit, hclosed⟩, hdec⟩, hend⟩ := h
+  generalize hS : closure sys fuel [initial sys] = S at *
+  generalize hR : layers sys S fuel [] 0 = R at *
+  have hclosed' : ∀ s ∈ S, ∀ t ∈ successors sys s, t ∈ S := fun s hs t ht => by
+    simpa using hclosed s hs t ht
+  -- For each state of S with layer r, P eventually holds: by induction on r.
+  have key : ∀ r, ∀ s ∈ S, rankOf R s = some r → Eventually sys (fun t => allDone sys t = true) s := by
+    intro r
+    induction r using Nat.strongRecOn with
+    | _ r ih =>
+      intro s hs hr
+      by_cases hne : successors sys s = []
+      · have := hend s hs
+        simp [hne] at this
+        exact .now this
+      · refine .later hne fun t ht => ?_
+        have hd := hdec s hs
+        simp only [decreases, hr] at hd
+        have := (List.all_eq_true.mp hd) t ht
+        cases hrt : rankOf R t with
+        | none => simp [hrt] at this
+        | some r' =>
+          simp [hrt] at this
+          exact ih r' this t (hclosed' s hs t ht) hrt
+  intro s hs
+  have hm := reachable_mem hinit hclosed' s hs
+  have hd := hdec s hm
+  cases hr : rankOf R s with
+  | none => simp [decreases, hr] at hd
+  | some r => exact key r s hm hr
+
+/-- Goroutine `i` waits at a `Lock`. -/
+def waitingLock (sys : Sys) (s : St) (i : Nat) : Prop :=
+  i < s.procs.length ∧ ∃ mu, instrOf sys (s.procs.getD i default) = .lock mu
+
+/-- If every execution ends, a goroutine that waits at a `Lock` gets the lock:
+it does not wait there forever. -/
+theorem lock_leadsTo (sys : Sys) (hterm : Terminates sys) (i : Nat) :
+    LeadsTo sys (fun s => waitingLock sys s i) (fun s => ¬ waitingLock sys s i) := by
+  intro s hs _
+  apply Eventually.mono _ (hterm s hs)
+  intro t hdone
+  rintro ⟨hi, mu, hmu⟩
+  simp only [allDone, List.all_eq_true] at hdone
+  have := hdone (t.procs.getD i default) (by simp [List.getD_eq_getElem?_getD, hi])
+  rw [hmu] at this
+  simp at this
+
+/-! ## Certificates
+
+The checks above compute the reachable states in the kernel, which computes
+each state's successors many times. A certificate is faster: compiled code
+computes each reachable state, the indexes of its successors, and its layer;
+`conc_cert%` puts that list in the proof; and the kernel only checks it,
+with one computation of the successors of each state.
+-/
+
+/-- An entry: a state, its layer, and the indexes of its successors. -/
+abbrev Entry := St × Nat × List Nat
+
+/-- The certificate of a system: entry 0 is the initial state. -/
+def certificate (sys : Sys) (fuel : Nat) : List Entry :=
+  let S := closure sys fuel [initial sys]
+  let R := layers sys S fuel [] 0
+  S.map fun s =>
+    (s, (rankOf R s).getD 0, (successors sys s).map fun t => (S.idxOf t))
+
+/-- The entry `j`: its state. -/
+def stateAt (C : List Entry) (j : Nat) : St := (C.getD j default).1
+
+/-- The checks of one entry: the successors are the listed states, and the
+state is not deadlocked or panicked. With `term`, each step goes to a lower
+layer, and a state with no step has each goroutine at its end. -/
+def entryOK (sys : Sys) (C : List Entry) (term : Bool) (e : Entry) : Bool :=
+  let (s, r, js) := e
+  js.all (fun j => decide (j < C.length)) &&
+  successors sys s == js.map (stateAt C) &&
+  !deadlocked sys s && !s.panicked &&
+  (!term || (js.all (fun j => decide ((C.getD j default).2.1 < r)) &&
+    (!js.isEmpty || allDone sys s)))
+
+def checkCert (sys : Sys) (C : List Entry) (term : Bool) : Bool :=
+  (C.head?.map (·.1)) == some (initial sys) && C.all (entryOK sys C term)
+
+theorem stateAt_mem {C : List Entry} {j : Nat} (h : j < C.length) :
+    ∃ e ∈ C, e.1 = stateAt C j := by
+  refine ⟨C[j], List.getElem_mem h, ?_⟩
+  simp [stateAt, List.getD_eq_getElem?_getD, h]
+
+theorem cert_mem {sys : Sys} {C : List Entry} {term : Bool} (h : checkCert sys C term = true) :
+    ∀ s, Reachable sys s → ∃ e ∈ C, e.1 = s := by
+  simp only [checkCert, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hinit, hall⟩ := h
+  intro s hs
+  induction hs with
+  | init =>
+    cases C with
+    | nil => simp at hinit
+    | cons e C => exact ⟨e, by simp, by simpa using hinit⟩
+  | step _ ht ih =>
+    obtain ⟨e, he, rfl⟩ := ih
+    have hok := hall e he
+    obtain ⟨s, r, js⟩ := e
+    simp only [entryOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
+    obtain ⟨⟨⟨⟨hjs, hsucc⟩, _⟩, _⟩, _⟩ := hok
+    simp only at ht
+    rw [hsucc] at ht
+    obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ht
+    exact stateAt_mem (hjs j hj)
+
+/-- A certificate that passes the check proves that no reachable state is
+deadlocked or panicked. -/
+theorem cert_safe (sys : Sys) (C : List Entry) (term : Bool) (h : checkCert sys C term = true) :
+    Safe sys := by
+  intro s hs
+  obtain ⟨e, he, rfl⟩ := cert_mem h s hs
+  simp only [checkCert, Bool.and_eq_true, List.all_eq_true] at h
+  have hok := h.2 e he
+  obtain ⟨s, r, js⟩ := e
+  simp only [entryOK, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hok
+  exact ⟨hok.1.1.2, hok.1.2⟩
+
+/-- A certificate with `term` that passes the check proves that every
+execution ends with each goroutine at its end. -/
+theorem cert_terminates (sys : Sys) (C : List Entry) (h : checkCert sys C true = true) :
+    Terminates sys := by
+  have hmem := cert_mem h
+  simp only [checkCert, Bool.and_eq_true, List.all_eq_true] at h
+  have hall := h.2
+  -- By induction on the layer of the entry.
+  have key : ∀ r, ∀ e ∈ C, e.2.1 = r → Eventually sys (fun t => allDone sys t = true) e.1 := by
+    intro r
+    induction r using Nat.strongRecOn with
+    | _ r ih =>
+      intro e he hr
+      have hok := hall e he
+      obtain ⟨s, r', js⟩ := e
+      simp only at hr
+      subst hr
+      simp only [entryOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq,
+        Bool.not_true, Bool.false_or] at hok
+      obtain ⟨⟨⟨⟨hjs, hsucc⟩, _⟩, _⟩, hlow, hend⟩ := hok
+      by_cases hne : js = []
+      · subst hne
+        simp at hend
+        exact .now hend
+      · have hsne : successors sys s ≠ [] := by
+          rw [hsucc]; simpa using hne
+        refine .later hsne fun t ht => ?_
+        rw [hsucc] at ht
+        obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ht
+        have hjl := hjs j hj
+        refine ih _ (hlow j hj) (C.getD j default) ?_ rfl
+        simp [List.getD_eq_getElem?_getD, hjl]
+  intro s hs
+  obtain ⟨e, he, rfl⟩ := hmem s hs
+  exact key _ e he rfl
+
+open Lean Elab Term Meta in
+/-- `conc_cert% sys` computes the certificate of `sys` with compiled code,
+and puts it in the term as a literal. The kernel checks it (`checkCert`). -/
+elab "conc_cert% " sys:term : term => do
+  let sysE ← elabTerm sys (some (mkConst ``Sys))
+  let certE := mkApp2 (mkConst ``certificate) sysE (toExpr (100000 : Nat))
+  let C ← unsafe evalExpr (List Entry) (← inferType certE) certE
+  return toExpr C
+
+/-! ## A counterexample trace, for `go2lean explore` -/
+
+/-- A state and the steps to it: (goroutine, function, pc) of each step. -/
+abbrev Path := St × List (Nat × Nat × Nat)
+
+/-- The step that goroutine `i` took from `s` to `t`. -/
+def stepLabel (s : St) : Nat → Nat × Nat × Nat := fun i =>
+  let p := s.procs.getD i default
+  (i, p.fid, p.pc)
+
+/-- Breadth-first search for a deadlocked or panicked state. -/
+partial def findBad (sys : Sys) (fuel : Nat) (frontier : List Path) (seen : List St) :
+    Option Path × Nat :=
+  match fuel with
+  | 0 => (none, seen.length)
+  | fuel + 1 =>
+    match frontier.find? (fun (s, _) => deadlocked sys s || s.panicked) with
+    | some bad => (some bad, seen.length)
+    | none =>
+      let next := frontier.flatMap fun (s, path) =>
+        if s.panicked || mainDone sys s then [] else
+        (List.range s.procs.length).flatMap fun i =>
+          let p := s.procs.getD i default
+          (stepProc sys s i p ++ rendezvous sys s i p).map fun t => (t, path ++ [stepLabel s i])
+      let fresh := next.foldl (fun (acc : List Path × List St) (t, path) =>
+        if acc.2.contains t then acc else (acc.1 ++ [(t, path)], acc.2 ++ [t])) ([], seen)
+      if fresh.1.isEmpty then (none, fresh.2.length) else findBad sys fuel fresh.1 fresh.2
+
+/-- Print the result of the search: the steps to a bad state, with the Go
+position of each step. -/
+def explore (sys : Sys) (fuel : Nat := 100000) : IO UInt32 := do
+  let (bad, n) := findBad sys fuel [(initial sys, [])] [initial sys]
+  match bad with
+  | none =>
+    IO.println s!"no deadlock and no panic in {n} reachable states"
+    return 0
+  | some (s, path) =>
+    IO.println (if s.panicked then "PANIC" else "DEADLOCK")
+    IO.println s!"after {path.length} steps:"
+    for (g, fid, pc) in path do
+      let f := sys.funcs.getD fid default
+      IO.println s!"  goroutine {g} ({f.name}): {f.pos.getD pc "?"}"
+    IO.println "the goroutines that cannot continue:"
+    for i in List.range s.procs.length do
+      let p := s.procs.getD i default
+      let f := sys.funcs.getD p.fid default
+      if instrOf sys p != .halt then
+        IO.println s!"  goroutine {i} ({f.name}) at {f.pos.getD p.pc "?"}"
+    return 1
+
+end Go2Lean.Conc

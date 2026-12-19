@@ -1,0 +1,12 @@
+input.go:6:1: unsupported: a map with float keys (NaN is not equal to itself, so the model of a map cannot look a key up)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:9:34: unsupported: comparison of P (it has a float, and the model has no equality of floats that Go would use for a struct)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:12:44: unsupported: comparison of [2]float64 (it has a float, and the model has no equality of floats that Go would use for a struct)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:14:16: //lean:ensures: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
+input.go:14:16: //lean:ensures: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
+input.go:17:17: //lean:requires: a float in a contract (a proof knows no value or order of a float; use math.IsNaN and the like in the code)
+input.go:17:17: //lean:requires: unsupported constant
+input.go:17:17: //lean:requires: < needs integers or strings
+input.go:17:17: //lean:requires needs a condition

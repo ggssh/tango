@@ -1,0 +1,2 @@
+input.go:5:57: unsupported: string(x) for an integer x that is not a rune (use string(rune(x)))
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues

@@ -1,0 +1,22 @@
+input.go:23:40: unsupported: return of a pointer that is not new shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:23:40: unsupported: a pointer as an error that is not &T{…} (a variable is a second name for the value; a nil pointer in an error is not a nil error)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
+input.go:27:9: unsupported: return of a pointer that is not new shares memory with the caller
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:27:9: unsupported: a pointer as an error that is not &T{…} (a variable is a second name for the value; a nil pointer in an error is not a nil error)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
+input.go:34:3: unsupported: a use of pe, the target of errors.As, that can write through it or copy it: the model gives it a copy of the value that the error holds (permitted: pe == nil, pe != nil, a read of a field, a call of a method that does not write its receiver, and an assignment to pe)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
+input.go:41:8: unsupported: a use of pe, the target of errors.As, that can write through it or copy it: the model gives it a copy of the value that the error holds (permitted: pe == nil, pe != nil, a read of a field, a call of a method that does not write its receiver, and an assignment to pe)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
+input.go:50:8: unsupported: the address of a variable (two names for one value)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, search for an issue or open one: https://github.com/kitproj/go2lean/issues
+input.go:50:9: unsupported: a use of pe, the target of errors.As, that can write through it or copy it: the model gives it a copy of the value that the error holds (permitted: pe == nil, pe != nil, a read of a field, a call of a method that does not write its receiver, and an assignment to pe)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
+input.go:58:3: unsupported: a use of pe, the target of errors.As, that can write through it or copy it: the model gives it a copy of the value that the error holds (permitted: pe == nil, pe != nil, a read of a field, a call of a method that does not write its receiver, and an assignment to pe)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
+input.go:63:34: unsupported: an error type with a Error method that writes its receiver
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
+input.go:65:31: unsupported: an error type with an Unwrap method that is not Unwrap() error (the model has no Unwrap() []error)
+    Upgrade go2lean: rebuild the Tango toolchain with a newer go2lean fork. If it is still unsupported, add a 👍 to its issue: https://github.com/kitproj/go2lean/issues/40
