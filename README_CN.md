@@ -40,6 +40,7 @@ Tango 按编译器、运行时、诊断以及标准库与 API 四类提供增强
 
 ### 形式化验证
 - **go verify**：基于仓库内的 go2lean fork 提供源码级契约验证，支持 Lean 4 证明检查、Go/Lean 差分测试、并发状态探索和反例生成。详见 [Tango Verify](doc/tangoverify.md)。
+- **Tango 形式化模型**：可选的 SSA 改写证书导出与 Lean 4 检查，以及 GAB/Balanced GC 标记和疏散不变量的已证明抽象模型。详见 [Tango Formal Verification](doc/tango-formal.md)。
 
 ## 使用 Tango
 ### 从源码构建

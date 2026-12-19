@@ -89,8 +89,10 @@ concurrency outside the modeled `//lean:system` subset. Unsupported code
 must be extracted into a supported pure-Go helper or placed behind an
 explicit `//lean:trusted` boundary.
 
-This milestone does not verify compiler SSA transformations or generated
-machine code. Translation validation for compiler passes is a later phase.
+This source-level milestone does not itself verify compiler SSA
+transformations or generated machine code. The separate scalar SSA
+certificate checker and GAB/Balanced GC model are described in
+[Tango Formal Verification](tango-formal.md).
 
 ## Fork provenance
 

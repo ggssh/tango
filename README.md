@@ -51,6 +51,7 @@ list.
 
 ### Formal Verification
 - go verify: source-level contract verification backed by an in-tree go2lean fork, including Lean 4 proof checking, Go/Lean differential tests, concurrent exploration, and counterexample generation. See [Tango Verify](doc/tangoverify.md).
+- Tango formal models: optional SSA rewrite certificates checked in Lean 4, plus a proved abstract model of GAB/Balanced GC marking and evacuation invariants. See [Tango Formal Verification](doc/tango-formal.md).
 
 ## Using Tango
 

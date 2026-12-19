@@ -49,6 +49,10 @@ func applyRewrite(f *Func, rb blockRewriter, rv valueRewriter, deadcode deadValu
 	if debug > 1 {
 		fmt.Printf("%s: rewriting for %s\n", f.pass.name, f.Name)
 	}
+	verifyRec := newVerifyRewriteRecorder(f)
+	if verifyRec != nil {
+		defer verifyRec.flush()
+	}
 	// if the number of rewrite iterations reaches itersLimit we will
 	// at that point turn on cycle detection. Instead of a fixed limit,
 	// size the limit according to func size to allow for cases such
@@ -156,9 +160,16 @@ func applyRewrite(f *Func, rb blockRewriter, rv valueRewriter, deadcode deadValu
 					fmt.Printf("rewriting %s  ->  %s\n", v0.LongString(), v.LongString())
 				}
 
+				var verifyBefore verifyValueSnapshot
+				if verifyRec != nil {
+					verifyBefore = snapshotVerifyValue(v, 2)
+				}
 				// apply rewrite function
 				if rv(v) {
 					vchange = true
+					if verifyRec != nil {
+						verifyRec.record(b, v, verifyBefore)
+					}
 					// If value changed to a poor choice for a statement boundary, move the boundary
 					if v.Pos.IsStmt() == src.PosIsStmt {
 						if k := nextGoodStatementIndex(v, j, b); k != j {

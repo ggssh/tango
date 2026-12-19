@@ -1,0 +1,14 @@
+name = "tango_verification"
+version = "0.1.0"
+defaultTargets = ["TangoVerification", "tango-verify-ssa"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "TangoVerification"
+globs = ["TangoVerification.*"]
+
+[[lean_exe]]
+name = "tango-verify-ssa"
+root = "Main"
